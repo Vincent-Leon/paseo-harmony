@@ -1,0 +1,17 @@
+{
+  "name": "paseo-harmony-tools",
+  "private": true,
+  "type": "module",
+  "description": "Node-side tooling: tweetnacl -> ArkTS porter, cross-validation, test vectors.",
+  "scripts": {
+    "port": "node port-tweetnacl.mjs",
+    "verify": "node verify-port.mjs",
+    "vectors": "node gen-vectors.mjs",
+    "verify:markdown": "node verify-markdown.mjs"
+  },
+  "devDependencies": {
+    "tweetnacl": "1.0.3",
+    "typescript": "5.6.3",
+    "ws": "^8.18.0"
+  }
+}
