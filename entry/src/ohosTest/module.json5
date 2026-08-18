@@ -1,0 +1,20 @@
+{
+  "module": {
+    "name": "entry_test",
+    "type": "feature",
+    "deviceTypes": [
+      "phone",
+      "tablet",
+      "2in1"
+    ],
+    "deliveryWithInstall": true,
+    "installationFree": false,
+    // hvigor generates the runner and TestAbility into the intermediate source
+    // tree; this only has to point at them. Without it the HAP builds fine and
+    // `aa test` then finds no runner.
+    "testRunner": {
+      "name": "OpenHarmonyTestRunner",
+      "srcPath": "ets/testrunner/OpenHarmonyTestRunner.ets"
+    }
+  }
+}

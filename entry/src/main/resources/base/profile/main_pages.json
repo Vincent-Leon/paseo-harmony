@@ -1,0 +1,8 @@
+{
+  "src": [
+    "pages/Index",
+    "pages/AgentList",
+    "pages/AgentSession",
+    "pages/Diagnostics"
+  ]
+}

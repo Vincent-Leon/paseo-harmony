@@ -1,0 +1,10 @@
+{
+  "modelVersion": "6.1.0",
+  "name": "paseo-harmony",
+  "version": "0.1.0",
+  "description": "Native HarmonyOS client for Paseo.",
+  "dependencies": {},
+  "devDependencies": {
+    "@ohos/hypium": "1.0.25"
+  }
+}

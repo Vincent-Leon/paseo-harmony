@@ -1,0 +1,4 @@
+# Obfuscation is disabled for now. Crypto code must stay debuggable while the
+# HarmonyOS port is being cross-validated against the Node implementation.
+-enable-property-obfuscation
+-enable-toplevel-obfuscation

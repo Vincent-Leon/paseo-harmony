@@ -1,0 +1,24 @@
+# Build output
+.hvigor/
+.idea/
+build/
+.test/
+.cxx/
+*.hap
+*.hsp
+*.app
+
+# Dependencies
+oh_modules/
+node_modules/
+tools/.verify-build/
+
+# Local signing material — never commit keystores or profiles
+*.p12
+*.p7b
+*.cer
+*.csr
+signingConfigs.json
+
+# macOS
+.DS_Store

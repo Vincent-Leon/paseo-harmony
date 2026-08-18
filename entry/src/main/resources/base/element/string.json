@@ -1,0 +1,16 @@
+{
+  "string": [
+    {
+      "name": "module_desc",
+      "value": "Paseo entry module"
+    },
+    {
+      "name": "EntryAbility_desc",
+      "value": "Paseo"
+    },
+    {
+      "name": "EntryAbility_label",
+      "value": "Paseo"
+    }
+  ]
+}
