@@ -22,6 +22,9 @@
         "startWindowIcon": "$media:app_icon",
         "startWindowBackground": "$color:start_window_background",
         "exported": true,
+        // Follows the sensor unless rotation lock is on, so an unfolded
+        // foldable or a tablet can run the app in landscape.
+        "orientation": "auto_rotation_restricted",
         // Required alongside the KEEP_BACKGROUND_RUNNING permission for a
         // continuous task; the system rejects startBackgroundRunning otherwise.
         "backgroundModes": [
@@ -34,6 +37,20 @@
             ],
             "actions": [
               "action.system.home"
+            ]
+          },
+          {
+            // paseo:// links, the same scheme the Android and iOS apps claim.
+            "entities": [
+              "entity.system.browsable"
+            ],
+            "actions": [
+              "ohos.want.action.viewData"
+            ],
+            "uris": [
+              {
+                "scheme": "paseo"
+              }
             ]
           }
         ]
@@ -48,6 +65,19 @@
       },
       {
         "name": "ohos.permission.KEEP_BACKGROUND_RUNNING"
+      },
+      {
+        "name": "ohos.permission.VIBRATE"
+      },
+      {
+        "name": "ohos.permission.MICROPHONE",
+        "reason": "$string:microphone_reason",
+        "usedScene": {
+          "abilities": [
+            "EntryAbility"
+          ],
+          "when": "inuse"
+        }
       }
     ]
   }

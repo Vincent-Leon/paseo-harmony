@@ -3,8 +3,8 @@
 #
 # The offer is generated from PASEO_HOME at run time and passed as an ability
 # parameter, so no real serverId or daemon key is ever written into this repo.
-# The app pre-fills the field and waits — connecting stays an explicit tap,
-# because the offer is a credential.
+# The shell hands it to the web app as a pairing link, which asks before it
+# connects — the offer is a credential, so connecting stays an explicit tap.
 #
 # The device screen must be unlocked: in developer mode `aa start` cannot unlock
 # it and fails with 10106102.
@@ -32,4 +32,4 @@ if ! hdc shell aa start -b "$bundle" -m entry -a EntryAbility --ps offer "$offer
   exit 1
 fi
 
-echo "App launched with the offer pre-filled. Tap Connect on the device."
+echo "App launched with the pairing link. Confirm the connection on the device."

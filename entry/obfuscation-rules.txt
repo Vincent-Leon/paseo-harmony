@@ -2,3 +2,9 @@
 # HarmonyOS port is being cross-validated against the Node implementation.
 -enable-property-obfuscation
 -enable-toplevel-obfuscation
+
+# The page calls these by name on window.paseoHarmony (shell/Bridge.ets). Property
+# obfuscation would rename them and leave the web app without a bridge.
+-keep-property-name
+post
+hostInfo

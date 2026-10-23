@@ -1,0 +1,589 @@
+/*
+ * Owns everything the shell does for the page, independent of the page's
+ * component lifecycle: the bridge and its request handlers, the continuous
+ * task, app lifecycle and back navigation, notification taps and deep links,
+ * network changes and the system bar colours.
+ *
+ * EntryAbility creates it and feeds it lifecycle; the Shell page attaches the
+ * web view to it. Both reach the same instance through ShellHost.get().
+ */
+
+import { common, Want } from '@kit.AbilityKit';
+import { BusinessError, deviceInfo } from '@kit.BasicServicesKit';
+import { window } from '@kit.ArkUI';
+import { webview } from '@kit.ArkWeb';
+import { connection } from '@kit.NetworkKit';
+import { hilog } from '@kit.PerformanceAnalysisKit';
+import BuildProfile from 'BuildProfile';
+import { BackgroundKeeper, KeeperStatus, StartInput } from './BackgroundKeeper';
+import { BridgeProxy, HostBridge } from './Bridge';
+import { hapticTick, openExternal, scanQrCode, writeClipboard } from './DeviceServices';
+import {
+  DismissInput,
+  dismissAllNotifications,
+  dismissNotification,
+  NOTIFICATION_DATA_PARAM,
+  notificationsEnabled,
+  presentNotification,
+  PresentInput,
+  requestNotifications,
+} from './Notifications';
+import { APP_ENTRY_URL, WebBundle } from './WebBundle';
+
+const DOMAIN: number = 0x0001;
+const TAG: string = 'PaseoShell';
+
+/**
+ * How often a backgrounded page is woken while the continuous task holds the
+ * process. A hidden page's own timers can be throttled to once a minute, which
+ * is slower than the relay's 45s idle lease; a host-driven call is not a timer
+ * and runs on time.
+ */
+const BACKGROUND_TICK_MS: number = 15 * 1000;
+
+/** How long the page gets to claim a back press before the shell acts alone. */
+const BACK_TIMEOUT_MS: number = 600;
+
+const NETWORK_SETTLE_MS: number = 1500;
+
+// The web app's own pre-render background (index.html), so nothing flashes before it paints.
+const DARK_BACKGROUND: string = '#181B1A';
+const LIGHT_BACKGROUND: string = '#FFFFFF';
+
+interface UrlInput {
+  url?: string;
+}
+
+interface TextInput {
+  text?: string;
+}
+
+interface SystemBarsInput {
+  dark?: boolean;
+  background?: string;
+}
+
+interface KeepScreenOnInput {
+  on?: boolean;
+}
+
+interface LogInput {
+  level?: string;
+  message?: string;
+}
+
+interface TickAckInput {
+  sentAt?: number;
+}
+
+interface BackResultInput {
+  seq?: number;
+  handled?: boolean;
+}
+
+class EnabledResult {
+  enabled: boolean;
+
+  constructor(enabled: boolean) {
+    this.enabled = enabled;
+  }
+}
+
+class PresentedResult {
+  presented: boolean;
+
+  constructor(presented: boolean) {
+    this.presented = presented;
+  }
+}
+
+class ScanResultPayload {
+  value: string | null;
+
+  constructor(value: string | null) {
+    this.value = value;
+  }
+}
+
+class LifecyclePayload {
+  state: string;
+  at: number;
+
+  constructor(state: string, at: number) {
+    this.state = state;
+    this.at = at;
+  }
+}
+
+class TickPayload {
+  sentAt: number;
+
+  constructor(sentAt: number) {
+    this.sentAt = sentAt;
+  }
+}
+
+class BackPayload {
+  seq: number;
+
+  constructor(seq: number) {
+    this.seq = seq;
+  }
+}
+
+class NotificationOpenPayload {
+  data: string;
+
+  constructor(data: string) {
+    this.data = data;
+  }
+}
+
+class LinkPayload {
+  url: string;
+
+  constructor(url: string) {
+    this.url = url;
+  }
+}
+
+class NetworkPayload {
+  available: boolean;
+
+  constructor(available: boolean) {
+    this.available = available;
+  }
+}
+
+class LossPayload {
+  reason: string;
+
+  constructor(reason: string) {
+    this.reason = reason;
+  }
+}
+
+class HostInfo {
+  shell: string = 'harmony';
+  shellVersion: string = BuildProfile.VERSION_NAME;
+  shellVersionCode: number = BuildProfile.VERSION_CODE;
+  debug: boolean = BuildProfile.DEBUG;
+  deviceType: string = deviceInfo.deviceType;
+  osFullName: string = deviceInfo.osFullName;
+  apiVersion: number = deviceInfo.sdkApiVersion;
+  // Scan Kit is absent on some 2in1 devices; the page hides its scan button then.
+  canScan: boolean = canIUse('SystemCapability.Multimedia.Scan.ScanBarcode');
+  bundleStamp: string;
+  foreground: boolean;
+  backgroundActive: boolean;
+  notificationsEnabled: boolean;
+
+  constructor(bundleStamp: string, foreground: boolean, backgroundActive: boolean, notifications: boolean) {
+    this.bundleStamp = bundleStamp;
+    this.foreground = foreground;
+    this.backgroundActive = backgroundActive;
+    this.notificationsEnabled = notifications;
+  }
+}
+
+class Diagnostics {
+  host: HostInfo;
+  keeper: KeeperStatus;
+  lastForegroundAt: number;
+  lastBackgroundAt: number;
+  ticksSent: number;
+  ticksAcknowledged: number;
+  lastTickAckAt: number;
+  lastTickLatencyMs: number;
+  renderRestarts: number;
+  networkAvailable: boolean;
+
+  constructor(host: HostInfo, keeper: KeeperStatus, lastForegroundAt: number, lastBackgroundAt: number,
+    ticksSent: number, ticksAcknowledged: number, lastTickAckAt: number, lastTickLatencyMs: number,
+    renderRestarts: number, networkAvailable: boolean) {
+    this.host = host;
+    this.keeper = keeper;
+    this.lastForegroundAt = lastForegroundAt;
+    this.lastBackgroundAt = lastBackgroundAt;
+    this.ticksSent = ticksSent;
+    this.ticksAcknowledged = ticksAcknowledged;
+    this.lastTickAckAt = lastTickAckAt;
+    this.lastTickLatencyMs = lastTickLatencyMs;
+    this.renderRestarts = renderRestarts;
+    this.networkAvailable = networkAvailable;
+  }
+}
+
+let instance: ShellHost | null = null;
+
+export class ShellHost {
+  readonly bridge: HostBridge = new HostBridge();
+  readonly proxy: BridgeProxy;
+  readonly bundle: WebBundle;
+  private context: common.UIAbilityContext;
+  private keeper: BackgroundKeeper;
+  private mainWindow: window.Window | null = null;
+  private controller: webview.WebviewController | null = null;
+  private foreground: boolean = false;
+  private tickTimer: number = -1;
+  private ticksSent: number = 0;
+  private ticksAcknowledged: number = 0;
+  private lastTickAckAt: number = 0;
+  private lastTickLatencyMs: number = 0;
+  private lastForegroundAt: number = 0;
+  private lastBackgroundAt: number = 0;
+  private renderRestarts: number = 0;
+  private backSeq: number = 0;
+  private backTimer: number = -1;
+  private networkAvailable: boolean = true;
+  private networkTimer: number = -1;
+  private netConnection: connection.NetConnection | null = null;
+  private pageSetSystemBars: boolean = false;
+
+  static create(context: common.UIAbilityContext): ShellHost {
+    if (instance === null) {
+      instance = new ShellHost(context);
+    }
+    return instance;
+  }
+
+  static get(): ShellHost {
+    if (instance === null) {
+      throw new Error('ShellHost used before EntryAbility created it');
+    }
+    return instance;
+  }
+
+  private constructor(context: common.UIAbilityContext) {
+    this.context = context;
+    this.proxy = new BridgeProxy(this.bridge);
+    this.bundle = new WebBundle(context);
+    this.keeper = new BackgroundKeeper(context);
+    this.keeper.onLoss((reason: string): void => {
+      this.stopTicks();
+      this.bridge.emit('background.lost', new LossPayload(reason));
+    });
+    this.bridge.setInfoProvider((): Object => this.hostInfo());
+    this.registerHandlers();
+    this.watchNetwork();
+  }
+
+  attachWindow(mainWindow: window.Window): void {
+    this.mainWindow = mainWindow;
+  }
+
+  attachController(controller: webview.WebviewController): void {
+    this.controller = controller;
+    this.bridge.attach(controller);
+  }
+
+  getContext(): common.UIAbilityContext {
+    return this.context;
+  }
+
+  /** A notification tap or a deep link, on cold start or while running. */
+  handleWant(want: Want): void {
+    const parameters: Record<string, Object> | undefined = want.parameters;
+    if (parameters !== undefined) {
+      const data: Object | undefined = parameters[NOTIFICATION_DATA_PARAM];
+      if (typeof data === 'string' && data.length > 0) {
+        this.bridge.emit('notification.open', new NotificationOpenPayload(data));
+      }
+      // scripts/pair-device.sh hands over the local daemon's pairing link this way.
+      const offer: Object | undefined = parameters['offer'];
+      if (typeof offer === 'string' && offer.length > 0) {
+        this.bridge.emit('link.open', new LinkPayload(offer));
+      }
+    }
+    const uri: string | undefined = want.uri;
+    if (uri !== undefined && uri.length > 0) {
+      this.bridge.emit('link.open', new LinkPayload(uri));
+    }
+  }
+
+  setForeground(foreground: boolean): void {
+    this.foreground = foreground;
+    const now: number = Date.now();
+    if (foreground) {
+      this.lastForegroundAt = now;
+      this.stopTicks();
+    } else {
+      this.lastBackgroundAt = now;
+      if (this.keeper.isActive()) {
+        this.startTicks();
+      }
+    }
+    this.bridge.emit('lifecycle', new LifecyclePayload(foreground ? 'active' : 'background', now));
+  }
+
+  /** Called from the page's onBackPress, which always consumes the press. */
+  back(): void {
+    if (!this.bridge.isPageReady()) {
+      this.moveToBackground();
+      return;
+    }
+    this.backSeq += 1;
+    const seq: number = this.backSeq;
+    this.clearBackTimer();
+    this.backTimer = setTimeout((): void => {
+      this.backTimer = -1;
+      // The page never answered: it is busy or broken. Fall back to plain
+      // history, which is what a browser would do.
+      this.backByHistory();
+    }, BACK_TIMEOUT_MS);
+    this.bridge.emit('back', new BackPayload(seq));
+  }
+
+  /** The render process died; the page has to boot again from scratch. */
+  renderExited(): void {
+    this.renderRestarts += 1;
+    this.bridge.pageReset();
+    const controller: webview.WebviewController | null = this.controller;
+    if (controller === null) {
+      return;
+    }
+    setTimeout((): void => {
+      try {
+        controller.loadUrl(APP_ENTRY_URL);
+      } catch (error) {
+        hilog.error(DOMAIN, TAG, 'reload after render exit failed');
+      }
+    }, 300);
+  }
+
+  /** Until the page reports its theme, follow the system's light or dark mode. */
+  applySystemColorMode(dark: boolean): void {
+    if (this.pageSetSystemBars) {
+      return;
+    }
+    this.setSystemBars(dark, dark ? DARK_BACKGROUND : LIGHT_BACKGROUND);
+  }
+
+  private hostInfo(): HostInfo {
+    return new HostInfo(this.bundle.readStamp(), this.foreground, this.keeper.isActive(), notificationsEnabled());
+  }
+
+  private diagnostics(): Diagnostics {
+    return new Diagnostics(this.hostInfo(), this.keeper.status(), this.lastForegroundAt, this.lastBackgroundAt,
+      this.ticksSent, this.ticksAcknowledged, this.lastTickAckAt, this.lastTickLatencyMs, this.renderRestarts,
+      this.networkAvailable);
+  }
+
+  private registerHandlers(): void {
+    const bridge: HostBridge = this.bridge;
+
+    bridge.handle('notifications.status', async (): Promise<Object | null> => {
+      return new EnabledResult(notificationsEnabled());
+    });
+    bridge.handle('notifications.request', async (): Promise<Object | null> => {
+      return new EnabledResult(await requestNotifications(this.context));
+    });
+    bridge.handle('notifications.present', async (payload: Object | undefined): Promise<Object | null> => {
+      return new PresentedResult(await presentNotification(this.context, (payload ?? new Object()) as PresentInput));
+    });
+    bridge.handle('notifications.dismiss', async (payload: Object | undefined): Promise<Object | null> => {
+      await dismissNotification((payload ?? new Object()) as DismissInput);
+      return null;
+    });
+    bridge.handle('notifications.dismissAll', async (): Promise<Object | null> => {
+      await dismissAllNotifications();
+      return null;
+    });
+
+    bridge.handle('background.start', async (payload: Object | undefined): Promise<Object | null> => {
+      const status: KeeperStatus = await this.keeper.start((payload ?? new Object()) as StartInput);
+      if (status.active && !this.foreground) {
+        this.startTicks();
+      }
+      return status;
+    });
+    bridge.handle('background.stop', async (): Promise<Object | null> => {
+      this.stopTicks();
+      return await this.keeper.stop();
+    });
+    bridge.handle('background.status', async (): Promise<Object | null> => {
+      return this.keeper.status();
+    });
+
+    bridge.handle('links.open', async (payload: Object | undefined): Promise<Object | null> => {
+      const input: UrlInput = (payload ?? new Object()) as UrlInput;
+      if (input.url === undefined) {
+        throw new Error('links.open needs a url');
+      }
+      await openExternal(this.context, input.url);
+      return null;
+    });
+    bridge.handle('scan.qr', async (): Promise<Object | null> => {
+      return new ScanResultPayload(await scanQrCode(this.context));
+    });
+    bridge.handle('clipboard.write', async (payload: Object | undefined): Promise<Object | null> => {
+      const input: TextInput = (payload ?? new Object()) as TextInput;
+      await writeClipboard(input.text ?? '');
+      return null;
+    });
+    bridge.handle('haptics.tick', async (): Promise<Object | null> => {
+      await hapticTick();
+      return null;
+    });
+    bridge.handle('systemBars.set', async (payload: Object | undefined): Promise<Object | null> => {
+      const input: SystemBarsInput = (payload ?? new Object()) as SystemBarsInput;
+      const dark: boolean = input.dark === true;
+      const background: string = isOpaqueHexColor(input.background) ? (input.background as string)
+        : (dark ? DARK_BACKGROUND : LIGHT_BACKGROUND);
+      this.pageSetSystemBars = true;
+      this.setSystemBars(dark, background);
+      return null;
+    });
+    bridge.handle('screen.keepOn', async (payload: Object | undefined): Promise<Object | null> => {
+      const input: KeepScreenOnInput = (payload ?? new Object()) as KeepScreenOnInput;
+      await this.mainWindow?.setWindowKeepScreenOn(input.on === true);
+      return null;
+    });
+    bridge.handle('app.background', async (): Promise<Object | null> => {
+      this.moveToBackground();
+      return null;
+    });
+    bridge.handle('back.result', async (payload: Object | undefined): Promise<Object | null> => {
+      const input: BackResultInput = (payload ?? new Object()) as BackResultInput;
+      if (input.seq !== this.backSeq) {
+        return null;
+      }
+      this.clearBackTimer();
+      if (input.handled !== true) {
+        this.moveToBackground();
+      }
+      return null;
+    });
+    bridge.handle('tick.ack', async (payload: Object | undefined): Promise<Object | null> => {
+      const input: TickAckInput = (payload ?? new Object()) as TickAckInput;
+      this.ticksAcknowledged += 1;
+      this.lastTickAckAt = Date.now();
+      if (typeof input.sentAt === 'number') {
+        this.lastTickLatencyMs = this.lastTickAckAt - input.sentAt;
+      }
+      return null;
+    });
+    bridge.handle('diagnostics', async (): Promise<Object | null> => {
+      return this.diagnostics();
+    });
+    bridge.handle('log', async (payload: Object | undefined): Promise<Object | null> => {
+      const input: LogInput = (payload ?? new Object()) as LogInput;
+      const message: string = input.message ?? '';
+      if (input.level === 'error') {
+        hilog.error(DOMAIN, 'PaseoWeb', '%{public}s', message);
+      } else if (input.level === 'warn') {
+        hilog.warn(DOMAIN, 'PaseoWeb', '%{public}s', message);
+      } else {
+        hilog.info(DOMAIN, 'PaseoWeb', '%{public}s', message);
+      }
+      return null;
+    });
+  }
+
+  private startTicks(): void {
+    if (this.tickTimer !== -1) {
+      return;
+    }
+    this.tickTimer = setInterval((): void => {
+      this.ticksSent += 1;
+      this.bridge.emit('tick', new TickPayload(Date.now()));
+    }, BACKGROUND_TICK_MS);
+  }
+
+  private stopTicks(): void {
+    if (this.tickTimer !== -1) {
+      clearInterval(this.tickTimer);
+      this.tickTimer = -1;
+    }
+  }
+
+  private clearBackTimer(): void {
+    if (this.backTimer !== -1) {
+      clearTimeout(this.backTimer);
+      this.backTimer = -1;
+    }
+  }
+
+  private backByHistory(): void {
+    const controller: webview.WebviewController | null = this.controller;
+    try {
+      if (controller !== null && controller.accessBackward()) {
+        controller.backward();
+        return;
+      }
+    } catch (error) {
+      // Not attached; fall through.
+    }
+    this.moveToBackground();
+  }
+
+  private moveToBackground(): void {
+    this.context.moveAbilityToBackground().catch((error: BusinessError): void => {
+      hilog.warn(DOMAIN, TAG, 'moveAbilityToBackground failed (code %{public}d)', error.code);
+    });
+  }
+
+  private setSystemBars(dark: boolean, background: string): void {
+    const mainWindow: window.Window | null = this.mainWindow;
+    if (mainWindow === null) {
+      return;
+    }
+    const content: string = dark ? '#FFFFFF' : '#000000';
+    const properties: window.SystemBarProperties = {
+      statusBarColor: background,
+      statusBarContentColor: content,
+      navigationBarColor: background,
+      navigationBarContentColor: content,
+    };
+    mainWindow.setWindowSystemBarProperties(properties).catch((error: BusinessError): void => {
+      hilog.warn(DOMAIN, TAG, 'system bar update failed (code %{public}d)', error.code);
+    });
+    try {
+      mainWindow.setWindowBackgroundColor(background);
+    } catch (error) {
+      hilog.warn(DOMAIN, TAG, 'window background update failed');
+    }
+  }
+
+  /**
+   * A network switch kills sockets without a close event. The page is told so
+   * it can probe its connections instead of waiting out a heartbeat timeout.
+   */
+  private watchNetwork(): void {
+    try {
+      const netConnection: connection.NetConnection = connection.createNetConnection();
+      netConnection.on('netAvailable', (): void => {
+        this.networkChanged(true);
+      });
+      netConnection.on('netLost', (): void => {
+        this.networkChanged(false);
+      });
+      netConnection.on('netUnavailable', (): void => {
+        this.networkChanged(false);
+      });
+      netConnection.register((error: BusinessError): void => {
+        if (error) {
+          hilog.warn(DOMAIN, TAG, 'network watch failed (code %{public}d)', error.code);
+        }
+      });
+      this.netConnection = netConnection;
+    } catch (error) {
+      hilog.warn(DOMAIN, TAG, 'network watch unavailable');
+    }
+  }
+
+  private networkChanged(available: boolean): void {
+    this.networkAvailable = available;
+    if (this.networkTimer !== -1) {
+      clearTimeout(this.networkTimer);
+    }
+    this.networkTimer = setTimeout((): void => {
+      this.networkTimer = -1;
+      this.bridge.emit('network', new NetworkPayload(this.networkAvailable));
+    }, NETWORK_SETTLE_MS);
+  }
+}
+
+function isOpaqueHexColor(value: string | undefined): boolean {
+  return value !== undefined && /^#[0-9a-fA-F]{6}$/.test(value);
+}

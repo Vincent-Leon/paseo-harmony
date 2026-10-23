@@ -22,3 +22,6 @@ signingConfigs.json
 
 # macOS
 .DS_Store
+
+# The web app bundle, built by scripts/sync-web.sh
+entry/src/main/resources/rawfile/web/

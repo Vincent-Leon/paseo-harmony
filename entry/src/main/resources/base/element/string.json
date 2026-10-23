@@ -2,7 +2,7 @@
   "string": [
     {
       "name": "module_desc",
-      "value": "Paseo entry module"
+      "value": "Paseo for HarmonyOS"
     },
     {
       "name": "EntryAbility_desc",
@@ -11,6 +11,10 @@
     {
       "name": "EntryAbility_label",
       "value": "Paseo"
+    },
+    {
+      "name": "microphone_reason",
+      "value": "Used for dictation and voice mode when you start them."
     }
   ]
 }

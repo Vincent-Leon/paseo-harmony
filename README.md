@@ -1,71 +1,51 @@
 # Paseo for HarmonyOS
 
-A native HarmonyOS NEXT client for [Paseo](https://github.com/getpaseo/paseo), replacing the
-"open app.paseo.sh in the browser" PWA workaround.
+A HarmonyOS NEXT app for [Paseo](https://github.com/getpaseo/paseo): an ArkWeb shell around the
+Paseo web app, plus the device services a browser tab cannot reach.
 
-HarmonyOS cannot run WireGuard, so the Tailscale direct-connect route in the upstream docs is
-unavailable and the E2E-encrypted relay is the only transport. That makes the relay protocol —
-not the UI — the load-bearing part of this port.
+The web app is the same code the desktop app runs. Agents, git, terminals and files all live on the
+daemon, so the client is UI and a WebSocket. Running that UI in a web view gives the whole feature
+set and the responsive layouts for every screen size at once: a folded phone gets the compact
+layout, an unfolded foldable, a tablet or a 2in1 gets the split one. What a tab lacks, the shell
+supplies over a bridge:
 
-## Status
+| Capability | How |
+| --- | --- |
+| Alerts when an agent finishes or needs permission | Local notifications (Notification Kit); a tap opens the agent |
+| Staying connected in the background | A DATA_TRANSFER continuous task, refreshed so the system keeps it |
+| Pairing | Scan Kit for the daemon's QR code; `paseo://` and pairing links from outside |
+| Back gesture | Closes the top overlay, then sheets and panels, then goes back, then leaves |
+| Dictation and voice | Microphone permission for `getUserMedia`; the screen stays on in voice mode |
+| Attachments and downloads | System photo and document pickers; downloads end in a save dialog |
+| Links | Opened in the system browser |
+| Theme | Status bar and window colours follow the app's theme |
 
-M0 technical validation. Nothing here is a usable client yet.
-
-| Check | State | Evidence |
-| --- | --- | --- |
-| **V1** NaCl primitives in ArkTS | **done, on device** | 709 cross-checks against tweetnacl 1.0.3 on Node, byte-identical both ways; 27/27 hypium on a GRL-AL10 |
-| **V2** encrypted relay transport | **done, on device** | phone → self-hosted relay → daemon: both handshakes and `server_info` in ~1.2s, held past the 45s socket lease |
-| **V3** Push Kit channel (needs a daemon-side push provider) | not started | |
-| **V4** ArkWeb + xterm.js terminal stream | not started | |
-
-Measured on device (HarmonyOS 6.1.0.135, API 24), XSalsa20-Poly1305 over 4 KiB × 200 rounds:
-
-```
-seal  607 ms  (1318 KiB/s)      X25519 public key derivation   ~8 ms
-open  615 ms  (1301 KiB/s)      shared key agreement           ~8 ms
-```
-
-That settles the port question the other way round from what was expected: a pure-ArkTS tweetnacl is
-fast enough for JSON messaging and terminal streams, so V4 does not need a NAPI drop to C. Revisit
-only if bulk file transfer lands.
-
-[docs/relay-transport.md](docs/relay-transport.md) records what the transport code cannot tell you
-on its own: the two handshakes, the framing rule that reads backwards, what backgrounding does to a
-socket, and the platform's differences from a browser WebSocket.
+[docs/web-shell.md](docs/web-shell.md) records why the shell is built the way it is: the origin it
+serves from, how background alerts reach the shade, the bridge protocol, and what to check on a
+device when something does not arrive.
 
 ## Layout
 
 ```
-entry/src/main/ets/core/crypto/
-  NaclLowLevel.ets   generated — Curve25519 + XSalsa20-Poly1305, ported from tweetnacl
-  NaclBox.ets        box API (before/after/open) — no platform dependency, runs on Node too
-  Random.ets         CSPRNG from CryptoArchitectureKit
-  Crypto.ets         wire-compatible with packages/relay/src/crypto.ts
-  CryptoVectors.ets  generated — fixed vectors and a synthetic pairing offer
-  SelfTest.ets       on-device self-check, also the first throughput baseline
-entry/src/main/ets/core/transport/
-  ConnectionOffer.ets  pairing link parsing (two base64 alphabets in one string)
-  RelayEndpoint.ets    where to connect and who to trust
-  WebSocketTransport.ets  @ohos.net.webSocket, with the platform's sharp edges absorbed
-  EncryptedChannel.ets    e2ee_hello/e2ee_ready, framing, channel state
-  DaemonConnection.ets    hello/server_info and liveness
-entry/src/main/ets/core/storage/
-  PairingStore.ets     the client id has to be stable across launches
-entry/src/ohosTest/  hypium suite (needs a wired device)
-tools/               the porter, the cross-validator, the vector generator, the relay probe
+entry/src/main/ets/
+  entryability/EntryAbility.ets  lifecycle, notification taps, deep links
+  pages/Shell.ets                the web view and its callbacks
+  shell/
+    WebBundle.ets                serves rawfile/web under http://localhost:6767
+    Bridge.ets                   window.paseoHarmony and the message protocol
+    ShellHost.ets                request handlers, lifecycle, back, ticks, network, system bars
+    BackgroundKeeper.ets         the continuous task
+    Notifications.ets            local notifications
+    DeviceServices.ets           permissions, pickers, Scan Kit, clipboard, links
+    WebDownloads.ets             downloads and the save dialog
+  core/                          the M0 native relay client: NaCl in ArkTS and the transport,
+                                 kept for a native background channel and Push Kit
+entry/src/main/resources/rawfile/web/   the web bundle (generated, not committed)
 ```
 
-## Why the crypto is generated, not hand-written
-
-tweetnacl's fast implementation is ~1500 lines of unrolled Salsa20 rounds, unrolled field
-multiplication and Poly1305-donna. Transcribing that by hand is how you end up with a cipher that is
-wrong in one limb and passes a smoke test. `tools/port-tweetnacl.mjs` does mechanical rewrites only
-(`var` → `let`, truthiness → explicit comparisons, signatures → typed), asserts that every
-substitution hit the expected number of sites, and pins the upstream file hash. A new tweetnacl
-release fails the port loudly instead of silently porting different code.
-
-`tools/verify-port.mjs` then compiles the real `.ets` output with `tsc` and runs it against
-tweetnacl on Node — the ported code itself, not a re-implementation of it.
+The page side lives in the Paseo app as `src/harmony/` and the `*.harmony.ts` modules beside the
+files they replace. They are a patch in the Paseo fork's patch stack until upstream takes a
+HarmonyOS platform.
 
 ## Build
 
@@ -73,13 +53,21 @@ DevEco Studio supplies every tool: node, ohpm, hvigor, the SDK, and a JDK. Nothi
 installed globally.
 
 ```bash
-ohpm install                 # once, plus `cd entry && ohpm install`
-scripts/build.sh             # debug HAP
-scripts/install.sh           # signed HAP onto the connected device
-scripts/test.sh              # hypium suite on device (unlock the screen first)
-scripts/pair-device.sh       # hand the local daemon's offer to the app
-scripts/tap.sh Connect       # drive the M0 screen from the command line
+ohpm install && (cd entry && ohpm install)   # once
+scripts/sync-web.sh /path/to/paseo           # build the web app into rawfile/web
+scripts/build.sh                             # debug HAP
+scripts/install.sh                           # signed HAP onto the connected device
+scripts/test.sh                              # hypium suite on device (unlock the screen first)
+scripts/pair-device.sh                       # hand the local daemon's pairing link to the app
+```
 
+`sync-web.sh` takes a Paseo checkout with the fork patches applied and its npm dependencies
+installed. Build it from the same release your daemons run: the web app and the daemon speak one
+protocol, and an app newer than its daemon only works as far as the daemon advertises.
+
+The M0 tooling for the native crypto port still works:
+
+```bash
 cd tools && npm install
 npm run port                 # regenerate NaclLowLevel.ets from tweetnacl
 npm run verify               # cross-check the port against tweetnacl on Node
@@ -92,12 +80,15 @@ npm run vectors              # regenerate the fixed device-side vectors
 everything compiles. Installing on a device needs a debug profile from AppGallery Connect, which
 DevEco generates for you:
 
-1. Open this project in DevEco Studio, then *File > Project Structure > Signing Configs* and tick
-   *Automatically generate signature*. DevEco writes the keystore path and its cleartext passwords
-   into `build-profile.json5`.
+1. Connect the device, open this project in DevEco Studio, then *File > Project Structure > Signing
+   Configs* and tick *Automatically generate signature*. DevEco writes the keystore path and its
+   cleartext passwords into `build-profile.json5`.
 2. Run `scripts/adopt-signing.sh`. It moves that block to `~/.paseo-harmony-signing/signingConfigs.json`
    (mode 600) and leaves `build-profile.json5` clean, so no key material can reach a commit.
 3. `scripts/install.sh` builds a signed HAP and installs it with `hdc`.
+
+A debug profile lists the devices it may install on. A new device needs the signature generated
+again with that device connected.
 
 `hvigorfile.ts` splices the external config back in at build time. Pointing `PASEO_SIGNING_DIR` at a
 directory with no `signingConfigs.json` is a hard error rather than a silent fallback to unsigned —
@@ -105,7 +96,7 @@ you should never believe you signed a build that you did not.
 
 ## Upstream
 
-Tracks `getpaseo/paseo`. The relay wire format this implements lives in `packages/relay/src/crypto.ts`
-and `packages/relay/src/encrypted-channel.ts`. Push notifications will need a daemon-side change:
-upstream calls Expo Push, which cannot reach HarmonyOS devices, so the daemon needs a pluggable push
-provider with a HarmonyOS Push Kit implementation.
+Tracks `getpaseo/paseo`. Alerts reach the phone while the app runs in the background; once it is
+killed, only push could, and the daemon only speaks Expo Push, which cannot reach HarmonyOS. That
+needs a daemon-side push provider with a Push Kit implementation, and the app registering its Push
+Kit token.

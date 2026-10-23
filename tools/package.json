@@ -6,8 +6,7 @@
   "scripts": {
     "port": "node port-tweetnacl.mjs",
     "verify": "node verify-port.mjs",
-    "vectors": "node gen-vectors.mjs",
-    "verify:markdown": "node verify-markdown.mjs"
+    "vectors": "node gen-vectors.mjs"
   },
   "devDependencies": {
     "tweetnacl": "1.0.3",
