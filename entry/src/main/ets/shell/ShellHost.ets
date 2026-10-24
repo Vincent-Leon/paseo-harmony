@@ -28,6 +28,7 @@ import {
   PresentInput,
   requestNotifications,
 } from './Notifications';
+import { fetchPushToken } from './PushKit';
 import { APP_ENTRY_URL, WebBundle } from './WebBundle';
 
 const DOMAIN: number = 0x0001;
@@ -405,6 +406,9 @@ export class ShellHost {
       return this.keeper.status();
     });
 
+    bridge.handle('push.token', async (): Promise<Object | null> => {
+      return await fetchPushToken();
+    });
     bridge.handle('links.open', async (payload: Object | undefined): Promise<Object | null> => {
       const input: UrlInput = (payload ?? new Object()) as UrlInput;
       if (input.url === undefined) {

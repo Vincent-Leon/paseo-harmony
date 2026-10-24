@@ -34,9 +34,13 @@ background* on:
 
 1. **A continuous task** (`BackgroundKeeper`). DATA_TRANSFER is the mode a normal profile may hold.
    The system posts a live view for it and cancels a task whose live view never changes, after
-   about ten minutes, so it is republished every four. Refreshing needs notification permission,
-   which the task does not imply. It can only be started from the foreground; when the system
-   cancels it anyway, the page starts it again on the next return.
+   about ten minutes, so it is republished every four. A republish only updates that live view
+   when it names the slot and content type `startBackgroundRunning` returned, uses `typeCode` 8
+   and the download template; anything else is a second notification, and on HarmonyOS 7 one more
+   per refresh. Refreshing needs notification permission, which the task does not imply. It can
+   only be started from the foreground; when the system cancels it anyway, the page starts it
+   again on the next return. The system also cancels a DATA_TRANSFER task whose transfer is too
+   slow, and an idle socket is slow, which is the deeper reason push is the real answer.
 2. **Page visibility that follows the app** (`src/harmony/visibility.ts` in the Paseo app). The app
    reads presence from `document.visibilityState`. A web view in a backgrounded app does not
    reliably go hidden, and a page that looks present keeps the daemon's alerts in-app, where nobody
@@ -53,8 +57,30 @@ daemon marks it for this client, or, against a daemon that does not advertise
 `alertsOverConnection`, the page alerts whenever it is not in front. The page hands title, body and
 data to `notifications.present`.
 
-None of this survives the app being swiped away, a reboot, or the system reclaiming memory. Only
-push could, which needs a daemon-side Push Kit provider.
+None of this survives the app being swiped away, a reboot, or the system reclaiming memory. Push
+does, and with push the background connection is optional.
+
+## Push
+
+A daemon delivers through Huawei Push Kit when `PASEO_HOME/huawei-push/service-account.json` holds
+the service account key from AppGallery Connect. It then lists `huawei` in
+`server_info.features.pushProviders`, and the page registers the shell's Push Kit token with it.
+When no client is present, the daemon pushes; the system shows the alert even when Paseo is not
+running, and a tap opens the agent through the same want parameter as a local notification.
+
+What it takes, once, in AppGallery Connect:
+
+- A HarmonyOS app with the shell's bundle name, with Push Kit enabled under *Grow*.
+- The app's Client ID in `module.json5` as the `client_id` module metadata. A token request
+  without it, or with a signing profile generated before Push Kit was enabled, fails with
+  1000900010.
+- A service account key, saved on every daemon host as `huawei-push/service-account.json` under
+  `PASEO_HOME`, mode 600. It is a credential: it can push to every device of the project.
+- The notification self-classification entitlement for the WORK category. Until it is granted,
+  Push Kit files every message as marketing: silent, and a handful per device per day. The
+  daemon sends test messages meanwhile (`"testMessage": true` in `huawei-push/options.json`,
+  the default), which skip those caps up to 1000 a day per project. Set it to false once the
+  entitlement is granted.
 
 ### When alerts do not arrive
 
@@ -90,7 +116,7 @@ yet, for the same tap reaching it before the screen that routes it has mounted.
 
 | Requests | Events |
 | --- | --- |
-| `notifications.request` `.status` `.present` `.dismiss` `.dismissAll` | `lifecycle` |
+| `notifications.request` `.status` `.present` `.dismiss` `.dismissAll` `push.token` | `lifecycle` |
 | `background.start` `.stop` `.status` | `back`, answered with `back.result` |
 | `scan.qr` `links.open` `clipboard.write` `haptics.tick` | `notification.open` |
 | `systemBars.set` `screen.keepOn` `app.background` | `link.open` |
@@ -129,5 +155,5 @@ hdc fport tcp:9222 localabstract:webview_devtools_remote_<pid>
 ```
 
 Then open `chrome://inspect` and add `localhost:9222`. The shell logs under `PaseoShell`,
-`PaseoBridge`, `PaseoKeeper`, `PaseoNotify`, `PaseoBundle` and `PaseoDownload`; the page's console
+`PaseoBridge`, `PaseoKeeper`, `PaseoNotify`, `PaseoPush`, `PaseoBundle` and `PaseoDownload`; the page's console
 warnings and errors under `PaseoWeb`.

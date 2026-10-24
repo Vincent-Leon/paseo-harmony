@@ -10,6 +10,11 @@
  * - The system posts a live view for the task and expects the app to keep
  *   publishing to it. A task whose live view never changes is cancelled after
  *   about ten minutes, so it is refreshed well inside that.
+ * - A refresh has to name the slot and content type the system returned and
+ *   use typeCode 8 with the download template, the only one a DATA_TRANSFER
+ *   live view takes. Anything else is not an update: HarmonyOS 7 posts it as
+ *   one more notification next to the system's, and the task's own view never
+ *   changes.
  * - Refreshing needs notification permission, which the task does not imply.
  * - Only the string[] overload of startBackgroundRunning returns the live
  *   view's notification id, which is what a refresh publishes against.
@@ -31,7 +36,11 @@ const DOMAIN: number = 0x0001;
 const TAG: string = 'PaseoKeeper';
 
 const REFRESH_INTERVAL_MS: number = 4 * 60 * 1000;
-const LIVE_VIEW_TYPE_CODE: number = 1;
+// The live view type a DATA_TRANSFER task's notification is created with.
+const DATA_TRANSFER_TYPE_CODE: number = 8;
+const DOWNLOAD_TEMPLATE: string = 'downloadTemplate';
+// The template draws a progress bar; a held connection is simply complete.
+const CONNECTED_PROGRESS: number = 100;
 
 export interface StartInput {
   title?: string;
@@ -63,6 +72,10 @@ export class BackgroundKeeper {
   private context: common.UIAbilityContext;
   private running: boolean = false;
   private notificationId: number = -1;
+  private slotType: notificationManager.SlotType = notificationManager.SlotType.LIVE_VIEW;
+  private contentType: notificationManager.ContentType =
+    notificationManager.ContentType.NOTIFICATION_CONTENT_SYSTEM_LIVE_VIEW;
+  private starting: Promise<KeeperStatus> | null = null;
   private refreshTimer: number = -1;
   private refreshes: number = 0;
   private startedAt: number = 0;
@@ -91,6 +104,11 @@ export class BackgroundKeeper {
       this.lastLoss);
   }
 
+  /**
+   * Starts the task, or refreshes it when it already runs. The page asks from
+   * its settings switch and from its launch sync at nearly the same moment, so a
+   * start already under way is joined rather than repeated.
+   */
   async start(input: StartInput): Promise<KeeperStatus> {
     if (input.title !== undefined && input.title.length > 0) {
       this.title = input.title;
@@ -98,11 +116,22 @@ export class BackgroundKeeper {
     if (input.text !== undefined) {
       this.text = input.text;
     }
+    if (this.starting !== null) {
+      return await this.starting;
+    }
     if (this.running) {
       await this.refresh();
       return this.status();
     }
+    this.starting = this.startTask();
+    try {
+      return await this.starting;
+    } finally {
+      this.starting = null;
+    }
+  }
 
+  private async startTask(): Promise<KeeperStatus> {
     this.bindListeners();
     this.notificationsAllowed = await requestNotifications(this.context);
 
@@ -112,6 +141,8 @@ export class BackgroundKeeper {
         await backgroundTaskManager.startBackgroundRunning(this.context, ['dataTransfer'], agent);
       this.running = true;
       this.notificationId = notification.notificationId;
+      this.slotType = notification.slotType;
+      this.contentType = notification.contentType;
       this.startedAt = Date.now();
       this.refreshes = 0;
       this.detail = this.notificationsAllowed
@@ -164,8 +195,9 @@ export class BackgroundKeeper {
   }
 
   /**
-   * Republishes the system-created live view. The elapsed time is part of the
-   * text so every refresh is a real change.
+   * Updates the system-created live view in place. The elapsed time is part of
+   * the text so every refresh is a real change. The template carries what is
+   * shown; the live view's own title and text are ignored but must not be empty.
    */
   private async refresh(): Promise<void> {
     if (!this.running || this.notificationId < 0) {
@@ -175,13 +207,18 @@ export class BackgroundKeeper {
     const text: string = this.text.length > 0 ? `${this.text} · ${minutes} min` : `${minutes} min`;
     const request: notificationManager.NotificationRequest = {
       id: this.notificationId,
+      notificationSlotType: this.slotType,
       content: {
-        notificationContentType: notificationManager.ContentType.NOTIFICATION_CONTENT_SYSTEM_LIVE_VIEW,
+        notificationContentType: this.contentType,
         systemLiveView: {
-          typeCode: LIVE_VIEW_TYPE_CODE,
+          typeCode: DATA_TRANSFER_TYPE_CODE,
           title: this.title,
           text: text,
         },
+      },
+      template: {
+        name: DOWNLOAD_TEMPLATE,
+        data: { 'title': this.title, 'fileName': text, 'progressValue': CONNECTED_PROGRESS },
       },
     };
     try {

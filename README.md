@@ -11,8 +11,8 @@ supplies over a bridge:
 
 | Capability | How |
 | --- | --- |
-| Alerts when an agent finishes or needs permission | Local notifications (Notification Kit); a tap opens the agent |
-| Staying connected in the background | A DATA_TRANSFER continuous task, refreshed so the system keeps it |
+| Alerts when an agent finishes or needs permission | Huawei Push Kit through the daemon, also when Paseo is not running; local notifications over a live connection; a tap opens the agent |
+| Staying connected in the background | Optional: a DATA_TRANSFER continuous task, refreshed so the system keeps it |
 | Pairing | Scan Kit for the daemon's QR code; `paseo://` and pairing links from outside |
 | Back gesture | Closes the top overlay, then sheets and panels, then goes back, then leaves |
 | Dictation and voice | Microphone permission for `getUserMedia`; the screen stays on in voice mode |
@@ -38,6 +38,7 @@ entry/src/main/ets/
     Notifications.ets            local notifications
     DeviceServices.ets           permissions, pickers, Scan Kit, clipboard, links
     WebDownloads.ets             downloads and the save dialog
+    PushKit.ets                  the Push Kit token
   core/                          the M0 native relay client: NaCl in ArkTS and the transport,
                                  kept for a native background channel and Push Kit
 entry/src/main/resources/rawfile/web/   the web bundle (generated, not committed)
@@ -96,7 +97,6 @@ you should never believe you signed a build that you did not.
 
 ## Upstream
 
-Tracks `getpaseo/paseo`. Alerts reach the phone while the app runs in the background; once it is
-killed, only push could, and the daemon only speaks Expo Push, which cannot reach HarmonyOS. That
-needs a daemon-side push provider with a Push Kit implementation, and the app registering its Push
-Kit token.
+Tracks `getpaseo/paseo`. Push needs the daemon's pluggable push providers with the Huawei
+provider, which the Paseo fork carries as patches until upstream takes them; the AppGallery
+Connect setup is in [docs/web-shell.md](docs/web-shell.md#push).

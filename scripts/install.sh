@@ -26,12 +26,23 @@ if [[ -z "$hap" ]]; then
   exit 1
 fi
 
-hdc install -r "$hap"
-
-# Installing does not restart a running app, so without this the device keeps
-# executing the previous build and the change under test silently does nothing.
-hdc shell aa force-stop "$(python3 -c "
+bundle="$(python3 -c "
 import json,re
 raw = open('AppScope/app.json5').read()
 print(json.loads(re.sub(r'^\s*//.*$', '', raw, flags=re.M))['app']['bundleName'])
-")" >/dev/null 2>&1 || true
+")"
+
+# hdc exits 0 even when the device refuses the HAP, so success is read from its
+# output. 9568423 means this device's UDID is not in the debug profile: generate
+# the signature again in DevEco with the device connected (README > Signing).
+output="$(hdc install -r "$hap" 2>&1)"
+echo "$output"
+if ! grep -q "install bundle successfully" <<<"$output"; then
+  echo "Install failed." >&2
+  exit 1
+fi
+
+# Installing does not restart a running app, so without this the device keeps
+# executing the previous build and the change under test silently does nothing.
+hdc shell aa force-stop "$bundle" >/dev/null 2>&1 || true
+hdc shell aa start -b "$bundle" -a EntryAbility >/dev/null 2>&1 || true
