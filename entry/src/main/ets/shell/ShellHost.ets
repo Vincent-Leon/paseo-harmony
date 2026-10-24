@@ -13,6 +13,7 @@ import { BusinessError, deviceInfo } from '@kit.BasicServicesKit';
 import { window } from '@kit.ArkUI';
 import { webview } from '@kit.ArkWeb';
 import { connection } from '@kit.NetworkKit';
+import { notificationManager } from '@kit.NotificationKit';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import BuildProfile from 'BuildProfile';
 import { BackgroundKeeper, KeeperStatus, StartInput } from './BackgroundKeeper';
@@ -187,8 +188,22 @@ class HostInfo {
   }
 }
 
+/** One of this app's notifications in the shade, without its text. */
+class ActiveNotification {
+  id: number;
+  slotType: number;
+  contentType: number;
+
+  constructor(id: number, slotType: number, contentType: number) {
+    this.id = id;
+    this.slotType = slotType;
+    this.contentType = contentType;
+  }
+}
+
 class Diagnostics {
   host: HostInfo;
+  activeNotifications: ActiveNotification[] = [];
   keeper: KeeperStatus;
   lastForegroundAt: number;
   lastBackgroundAt: number;
@@ -468,7 +483,16 @@ export class ShellHost {
       return null;
     });
     bridge.handle('diagnostics', async (): Promise<Object | null> => {
-      return this.diagnostics();
+      const diagnostics: Diagnostics = this.diagnostics();
+      try {
+        const active: notificationManager.NotificationRequest[] = await notificationManager.getActiveNotifications();
+        diagnostics.activeNotifications = active.map((request: notificationManager.NotificationRequest) =>
+          new ActiveNotification(request.id ?? -1, request.notificationSlotType ?? -1,
+            request.content.notificationContentType ?? -1));
+      } catch (error) {
+        hilog.warn(DOMAIN, TAG, 'could not list active notifications');
+      }
+      return diagnostics;
     });
     bridge.handle('log', async (payload: Object | undefined): Promise<Object | null> => {
       const input: LogInput = (payload ?? new Object()) as LogInput;

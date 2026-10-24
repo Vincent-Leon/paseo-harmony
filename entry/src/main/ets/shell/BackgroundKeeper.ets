@@ -12,9 +12,12 @@
  *   about ten minutes, so it is refreshed well inside that.
  * - A refresh has to name the slot and content type the system returned and
  *   use typeCode 8 with the download template, the only one a DATA_TRANSFER
- *   live view takes. Anything else is not an update: HarmonyOS 7 posts it as
- *   one more notification next to the system's, and the task's own view never
- *   changes.
+ *   live view takes. Anything else is not an update but one more notification
+ *   next to the system's.
+ * - HarmonyOS 7 creates the task's notification with a content type outside the
+ *   public enum (8, in the LIVE_VIEW slot). Publishing against it fails with
+ *   401 whatever the content, so there the system's notification is left alone
+ *   and only refreshed where it is a SYSTEM_LIVE_VIEW, as on HarmonyOS 6.
  * - Refreshing needs notification permission, which the task does not imply.
  * - Only the string[] overload of startBackgroundRunning returns the live
  *   view's notification id, which is what a refresh publishes against.
@@ -54,15 +57,22 @@ export class KeeperStatus {
   startedAt: number;
   refreshes: number;
   lastLoss: string;
+  // What the system created the task's notification as, and why a refresh last failed.
+  slotType: number;
+  contentType: number;
+  lastRefreshError: string;
 
   constructor(active: boolean, detail: string, notificationsEnabled: boolean, startedAt: number, refreshes: number,
-    lastLoss: string) {
+    lastLoss: string, slotType: number, contentType: number, lastRefreshError: string) {
     this.active = active;
     this.detail = detail;
     this.notificationsEnabled = notificationsEnabled;
     this.startedAt = startedAt;
     this.refreshes = refreshes;
     this.lastLoss = lastLoss;
+    this.slotType = slotType;
+    this.contentType = contentType;
+    this.lastRefreshError = lastRefreshError;
   }
 }
 
@@ -83,6 +93,7 @@ export class BackgroundKeeper {
   private text: string = '';
   private detail: string = 'not started';
   private lastLoss: string = '';
+  private lastRefreshError: string = '';
   private notificationsAllowed: boolean = false;
   private listenersBound: boolean = false;
   private lossListener: LossListener | null = null;
@@ -101,7 +112,7 @@ export class BackgroundKeeper {
 
   status(): KeeperStatus {
     return new KeeperStatus(this.running, this.detail, this.notificationsAllowed, this.startedAt, this.refreshes,
-      this.lastLoss);
+      this.lastLoss, this.slotType, this.contentType, this.lastRefreshError);
   }
 
   /**
@@ -153,7 +164,9 @@ export class BackgroundKeeper {
       this.refreshTimer = setInterval((): void => {
         this.refresh();
       }, REFRESH_INTERVAL_MS);
-      hilog.info(DOMAIN, TAG, 'continuous task started (live view %{public}d)', this.notificationId);
+      hilog.info(DOMAIN, TAG, 'continuous task started (notification %{public}d, slot %{public}d, content %{public}d)',
+        this.notificationId, this.slotType, this.contentType);
+      await this.cancelStrayLiveViews();
     } catch (error) {
       const businessError = error as BusinessError;
       this.detail = describeFailure(businessError);
@@ -203,6 +216,9 @@ export class BackgroundKeeper {
     if (!this.running || this.notificationId < 0) {
       return;
     }
+    if (this.contentType !== notificationManager.ContentType.NOTIFICATION_CONTENT_SYSTEM_LIVE_VIEW) {
+      return;
+    }
     const minutes: number = Math.floor((Date.now() - this.startedAt) / 60000);
     const text: string = this.text.length > 0 ? `${this.text} · ${minutes} min` : `${minutes} min`;
     const request: notificationManager.NotificationRequest = {
@@ -224,10 +240,35 @@ export class BackgroundKeeper {
     try {
       await notificationManager.publish(request);
       this.refreshes += 1;
+      this.lastRefreshError = '';
     } catch (error) {
       const businessError = error as BusinessError;
+      this.lastRefreshError = `${businessError.code}: ${businessError.message}`;
       hilog.warn(DOMAIN, TAG, 'live view refresh failed (code %{public}d: %{public}s)', businessError.code,
         businessError.message);
+    }
+  }
+
+  /**
+   * Removes live views this app published that are not the task's own: the
+   * refreshes earlier builds posted as separate notifications, which outlive
+   * reinstalls. The app's alerts are basic text and never match.
+   */
+  private async cancelStrayLiveViews(): Promise<void> {
+    try {
+      const active: notificationManager.NotificationRequest[] = await notificationManager.getActiveNotifications();
+      for (const request of active) {
+        const stray: boolean =
+          request.content.notificationContentType ===
+            notificationManager.ContentType.NOTIFICATION_CONTENT_SYSTEM_LIVE_VIEW &&
+            request.id !== this.notificationId;
+        if (stray && request.id !== undefined) {
+          await notificationManager.cancel(request.id);
+        }
+      }
+    } catch (error) {
+      const businessError = error as BusinessError;
+      hilog.warn(DOMAIN, TAG, 'could not clear stray live views (code %{public}d)', businessError.code);
     }
   }
 
