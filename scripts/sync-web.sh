@@ -6,8 +6,8 @@
 #
 # The checkout is built with PASEO_WEB_PLATFORM=harmony, so Metro picks the
 # app's *.harmony.ts modules over *.web.ts — that is where the page talks to
-# this shell. A plain web build runs, but without notifications, background
-# connection, QR scanning or the back gesture.
+# this shell. A plain web build runs, but without notifications, push, QR
+# scanning or the back gesture.
 #
 # The checkout needs its npm dependencies installed (npm ci at its root).
 set -euo pipefail
