@@ -54,8 +54,12 @@ shell for (`notifications.present`).
 A daemon delivers through Huawei Push Kit when `PASEO_HOME/huawei-push/service-account.json` holds
 the service account key from AppGallery Connect. It then lists `huawei` in
 `server_info.features.pushProviders`, and the page registers the shell's Push Kit token with it.
-When no client is present, the daemon pushes; the system shows the alert even when Paseo is not
-running, and a tap opens the agent through the same want parameter as a local notification.
+The daemon pushes every alert to every registered device, including while you use Paseo on another
+one. The device that shows the alert in-app is left out, and nothing goes out while you are looking
+at that agent. The system shows the alert even when Paseo is not running, and a tap opens the agent
+through the same want parameter as a local notification. `"pushWhilePresent": false` in
+`huawei-push/options.json` restores the daemon's own rule: push only when no client was used in
+the last three minutes.
 
 What it takes, once, in AppGallery Connect:
 
@@ -82,8 +86,9 @@ What it takes, once, in AppGallery Connect:
   (`push.token`); its `detail` names the Push Kit error.
 - `Sending push notification` but nothing on the phone: look for `Push Kit API error` right after
   it. Marketing caps show up as accepted messages that never arrive.
-- No `Sending push notification` at all: the daemon counted a client as present and alerted it
-  in-app instead, as it does for a desktop that was used in the last three minutes.
+- No `Sending push notification` at all: you were looking at that agent, the alert was an error
+  (errors never push), or the daemon predates the push-while-present patch and a client was used
+  in the last three minutes, so that client got the alert in-app instead.
 
 ## The bridge
 
