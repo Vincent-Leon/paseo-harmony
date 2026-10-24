@@ -76,9 +76,10 @@ running, and a tap opens the agent through the same want parameter as a local no
 What it takes, once, in AppGallery Connect:
 
 - A HarmonyOS app with the shell's bundle name, with Push Kit enabled under *Grow*.
-- The app's Client ID in `module.json5` as the `client_id` module metadata. A token request
-  without it, or with a signing profile generated before Push Kit was enabled, fails with
-  1000900010.
+- A signing profile bound to that app with the Push Kit capability. With DevEco's automatic
+  signing that is *Associate with registered application* plus *Enable open capabilities > Push
+  Kit*; a profile that is not associated, or was generated before the capability was enabled,
+  makes every token request fail with 1000900010. No `client_id` metadata is needed any more.
 - A service account key, saved on every daemon host as `huawei-push/service-account.json` under
   `PASEO_HOME`, mode 600. It is a credential: it can push to every device of the project.
 - The notification self-classification entitlement for the WORK category. Until it is granted,
