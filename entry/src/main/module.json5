@@ -25,11 +25,6 @@
         // Follows the sensor unless rotation lock is on, so an unfolded
         // foldable or a tablet can run the app in landscape.
         "orientation": "auto_rotation_restricted",
-        // Required alongside the KEEP_BACKGROUND_RUNNING permission for a
-        // continuous task; the system rejects startBackgroundRunning otherwise.
-        "backgroundModes": [
-          "dataTransfer"
-        ],
         "skills": [
           {
             "entities": [
@@ -62,9 +57,6 @@
       },
       {
         "name": "ohos.permission.GET_NETWORK_INFO"
-      },
-      {
-        "name": "ohos.permission.KEEP_BACKGROUND_RUNNING"
       },
       {
         "name": "ohos.permission.VIBRATE"

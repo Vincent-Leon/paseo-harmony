@@ -26,44 +26,28 @@ Unknown paths without a file extension get `index.html`, so a reload on a deep r
 single-page app. Every response says `Cache-Control: no-cache`: the bundle changes with the HAP,
 and a cached `index.html` naming the previous build's chunks loads a blank page.
 
-## How a background alert reaches the shade
+## How an alert reaches the shade
 
-HarmonyOS suspends a backgrounded app within seconds, and its sockets die without a close event.
-Four things keep alerts flowing while Paseo is in the background with *Stay connected in
-background* on:
+Push carries every alert while Paseo is not in front. HarmonyOS freezes a backgrounded app within
+seconds, and a connection cannot be kept past that: a DATA_TRANSFER continuous task is the only
+mode a normal profile may hold, and on HarmonyOS 7 the system cancels it about ten minutes after it
+starts and allows no update that would extend it. Measured on a Mate XT 2, an earlier version
+kept one and lost it every time; push does not need the app to run at all.
 
-1. **A continuous task** (`BackgroundKeeper`). DATA_TRANSFER is the mode a normal profile may hold.
-   The system posts a live view for it and cancels a task whose live view never changes, after
-   about ten minutes, so it is republished every four. A republish only updates that live view
-   when it names the slot and content type `startBackgroundRunning` returned, uses `typeCode` 8
-   and the download template; anything else is a second notification, and on HarmonyOS 7 one more
-   per refresh. Refreshing needs notification permission, which the task does not imply. It can
-   only be started from the foreground; when the system cancels it anyway, the page starts it
-   again on the next return. On HarmonyOS 7 none of that is possible: the task's notification has a content
-   type outside the public enum, publishing against it fails with 401, and
-   `updateBackgroundRunning` refuses DATA_TRANSFER tasks outright (9800005, "do not support
-   update"). Measured on a Mate XT 2, the system cancels the task about ten minutes after it
-   starts, reports reason 1, and freezes the process. The page restarts the task on the next
-   return to the foreground. Ten minutes of background is all a connection gets there, which is
-   why push is the real answer.
-2. **Page visibility that follows the app** (`src/harmony/visibility.ts` in the Paseo app). The app
-   reads presence from `document.visibilityState`. A web view in a backgrounded app does not
-   reliably go hidden, and a page that looks present keeps the daemon's alerts in-app, where nobody
-   sees them. The shell's lifecycle events set the visibility instead.
-3. **Shell-driven keepalive.** The client pings every 10 s from its own timers, and a hidden page's
-   timers can be throttled to once a minute, slower than the relay's 45 s idle lease. While the task
-   runs, the shell calls into the page every 15 s; each tick pings every connection and reconnects a
-   dead one at once. `runJavaScript` is not a timer and is not throttled.
-4. **Network changes.** A Wi-Fi to cellular switch kills sockets silently. The shell forwards
-   `netAvailable`, and the page probes its connections instead of waiting out a heartbeat.
+What the page does around it:
 
-The alert itself is decided by the page, exactly as on Android with the background connection: the
-daemon marks it for this client, or, against a daemon that does not advertise
-`alertsOverConnection`, the page alerts whenever it is not in front. The page hands title, body and
-data to `notifications.present`.
+- **Visibility follows the app** (`src/harmony/visibility.ts` in the Paseo app). The app reads
+  presence from `document.visibilityState`, and a web view in a backgrounded app does not reliably
+  go hidden. The shell's lifecycle events set it instead.
+- **Connections drop on the way out.** A frozen page's sockets go silent without closing, so a
+  daemon would keep counting the phone as present, recently used, and hand it an in-app alert nobody
+  receives, until the relay lease ran out. The page suspends every daemon client on `background`,
+  so the daemon pushes from that moment, and resumes them on `active`.
+- **Network changes** are forwarded; the page probes its connections instead of waiting out a
+  heartbeat after a Wi-Fi to cellular switch.
 
-None of this survives the app being swiped away, a reboot, or the system reclaiming memory. Push
-does, and with push the background connection is optional.
+While Paseo is in front, an alert for another agent becomes a local notification the page asks the
+shell for (`notifications.present`).
 
 ## Push
 
@@ -81,7 +65,10 @@ What it takes, once, in AppGallery Connect:
   Kit*; a profile that is not associated, or was generated before the capability was enabled,
   makes every token request fail with 1000900010. No `client_id` metadata is needed any more.
 - A service account key, saved on every daemon host as `huawei-push/service-account.json` under
-  `PASEO_HOME`, mode 600. It is a credential: it can push to every device of the project.
+  `PASEO_HOME`, mode 600. It is a credential: it can push to every device of the project. The key
+  lives under Developer Center > ID, certificates and profiles > Credentials > Project credentials
+  > Service account credentials; tick *Generate public and private keys* before confirming, or the
+  downloaded JSON holds no private key.
 - The notification self-classification entitlement for the WORK category. Until it is granted,
   Push Kit files every message as marketing: silent, and a handful per device per day. The
   daemon sends test messages meanwhile (`"testMessage": true` in `huawei-push/options.json`,
@@ -90,19 +77,13 @@ What it takes, once, in AppGallery Connect:
 
 ### When alerts do not arrive
 
-Every return to the foreground logs the shell's diagnostics:
-
-```
-hdc hilog | grep PaseoWeb      # "resumed {...}"
-```
-
-- `keeper.active` false, or `keeper.lastLoss` set: the continuous task was refused or cancelled.
-  The usual cause is notification permission.
-- `ticksSent` growing while `ticksAcknowledged` stays put: the task holds the process, but the web
-  view's renderer was frozen anyway. Then the page cannot raise anything in the background, and the
-  fix is a native alert channel in ArkTS, which `core/` already has the transport for.
-- Both counting up but no alert: the page decided not to alert. Check what the daemon sent with
-  remote debugging (below).
+- No `Registered push token` with `provider: huawei` in the daemon log: the host lacks the
+  service account key, or the page got no token. Ask the shell for one over remote debugging
+  (`push.token`); its `detail` names the Push Kit error.
+- `Sending push notification` but nothing on the phone: look for `Push Kit API error` right after
+  it. Marketing caps show up as accepted messages that never arrive.
+- No `Sending push notification` at all: the daemon counted a client as present and alerted it
+  in-app instead, as it does for a desktop that was used in the last three minutes.
 
 ## The bridge
 
@@ -111,7 +92,7 @@ ArkTS thread. The shell answers by evaluating `window.__paseoHarmonyReceive(json
 `hostInfo()` is synchronous, for the few values the page needs at startup.
 
 ```
-page -> shell   {"id": 7, "type": "background.start", "payload": {...}}      id 0: no answer wanted
+page -> shell   {"id": 7, "type": "notifications.present", "payload": {...}}  id 0: no answer wanted
 shell -> page   {"kind": "response", "id": 7, "ok": true, "result": {...}, "error": null}
 shell -> page   {"kind": "event", "type": "lifecycle", "payload": {"state": "background"}}
 ```
@@ -122,11 +103,10 @@ yet, for the same tap reaching it before the screen that routes it has mounted.
 
 | Requests | Events |
 | --- | --- |
-| `notifications.request` `.status` `.present` `.dismiss` `.dismissAll` `push.token` | `lifecycle` |
-| `background.start` `.stop` `.status` | `back`, answered with `back.result` |
-| `scan.qr` `links.open` `clipboard.write` `haptics.tick` | `notification.open` |
-| `systemBars.set` `screen.keepOn` `app.background` | `link.open` |
-| `tick.ack` `diagnostics` `log` | `tick` `network` `background.lost` |
+| `notifications.request` `.status` `.present` `.dismiss` `.dismissAll` | `lifecycle` |
+| `push.token` `scan.qr` `links.open` `clipboard.write` `haptics.tick` | `back`, answered with `back.result` |
+| `systemBars.set` `screen.keepOn` `app.background` | `notification.open` `link.open` |
+| `diagnostics` `log` | `network` |
 
 Notification taps reach the page as the `paseo:web-notification-click` event a browser
 notification click raises, so the app routes them with code that exists on every release.
@@ -161,5 +141,5 @@ hdc fport tcp:9222 localabstract:webview_devtools_remote_<pid>
 ```
 
 Then open `chrome://inspect` and add `localhost:9222`. The shell logs under `PaseoShell`,
-`PaseoBridge`, `PaseoKeeper`, `PaseoNotify`, `PaseoPush`, `PaseoBundle` and `PaseoDownload`; the page's console
+`PaseoBridge`, `PaseoNotify`, `PaseoPush`, `PaseoBundle` and `PaseoDownload`; the page's console
 warnings and errors under `PaseoWeb`.

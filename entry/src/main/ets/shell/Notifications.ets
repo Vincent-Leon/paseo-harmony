@@ -24,8 +24,7 @@ export const NOTIFICATION_DATA_PARAM: string = 'paseoNotificationData';
 
 /**
  * Ids are derived from the page's key, so a second alert for the same agent
- * replaces the first instead of stacking. The range stays clear of the live
- * view id the background task system proxy allocates.
+ * replaces the first instead of stacking.
  */
 const ID_BASE: number = 10000;
 const ID_RANGE: number = 80000;
@@ -44,8 +43,8 @@ export interface DismissInput {
 
 let anonymousCounter: number = 0;
 let slotsReady: boolean = false;
-// Ids this module posted. cancelAll() would also take down the continuous
-// task's live view, and the task is cancelled once that cannot be refreshed.
+// Ids this module posted, so dismissing alerts never touches a notification
+// Push Kit showed on the daemon's behalf.
 const postedIds: Set<number> = new Set<number>();
 
 function idForKey(key: string): number {

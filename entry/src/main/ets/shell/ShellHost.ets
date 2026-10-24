@@ -1,8 +1,8 @@
 /*
  * Owns everything the shell does for the page, independent of the page's
- * component lifecycle: the bridge and its request handlers, the continuous
- * task, app lifecycle and back navigation, notification taps and deep links,
- * network changes and the system bar colours.
+ * component lifecycle: the bridge and its request handlers, app lifecycle and
+ * back navigation, notification taps and deep links, network changes and the
+ * system bar colours.
  *
  * EntryAbility creates it and feeds it lifecycle; the Shell page attaches the
  * web view to it. Both reach the same instance through ShellHost.get().
@@ -16,7 +16,6 @@ import { connection } from '@kit.NetworkKit';
 import { notificationManager } from '@kit.NotificationKit';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import BuildProfile from 'BuildProfile';
-import { BackgroundKeeper, KeeperStatus, StartInput } from './BackgroundKeeper';
 import { BridgeProxy, HostBridge } from './Bridge';
 import { hapticTick, openExternal, scanQrCode, writeClipboard } from './DeviceServices';
 import {
@@ -34,14 +33,6 @@ import { APP_ENTRY_URL, WebBundle } from './WebBundle';
 
 const DOMAIN: number = 0x0001;
 const TAG: string = 'PaseoShell';
-
-/**
- * How often a backgrounded page is woken while the continuous task holds the
- * process. A hidden page's own timers can be throttled to once a minute, which
- * is slower than the relay's 45s idle lease; a host-driven call is not a timer
- * and runs on time.
- */
-const BACKGROUND_TICK_MS: number = 15 * 1000;
 
 /** How long the page gets to claim a back press before the shell acts alone. */
 const BACK_TIMEOUT_MS: number = 600;
@@ -72,10 +63,6 @@ interface KeepScreenOnInput {
 interface LogInput {
   level?: string;
   message?: string;
-}
-
-interface TickAckInput {
-  sentAt?: number;
 }
 
 interface BackResultInput {
@@ -117,14 +104,6 @@ class LifecyclePayload {
   }
 }
 
-class TickPayload {
-  sentAt: number;
-
-  constructor(sentAt: number) {
-    this.sentAt = sentAt;
-  }
-}
-
 class BackPayload {
   seq: number;
 
@@ -157,14 +136,6 @@ class NetworkPayload {
   }
 }
 
-class LossPayload {
-  reason: string;
-
-  constructor(reason: string) {
-    this.reason = reason;
-  }
-}
-
 class HostInfo {
   shell: string = 'harmony';
   shellVersion: string = BuildProfile.VERSION_NAME;
@@ -177,13 +148,11 @@ class HostInfo {
   canScan: boolean = canIUse('SystemCapability.Multimedia.Scan.ScanBarcode');
   bundleStamp: string;
   foreground: boolean;
-  backgroundActive: boolean;
   notificationsEnabled: boolean;
 
-  constructor(bundleStamp: string, foreground: boolean, backgroundActive: boolean, notifications: boolean) {
+  constructor(bundleStamp: string, foreground: boolean, notifications: boolean) {
     this.bundleStamp = bundleStamp;
     this.foreground = foreground;
-    this.backgroundActive = backgroundActive;
     this.notificationsEnabled = notifications;
   }
 }
@@ -204,27 +173,16 @@ class ActiveNotification {
 class Diagnostics {
   host: HostInfo;
   activeNotifications: ActiveNotification[] = [];
-  keeper: KeeperStatus;
   lastForegroundAt: number;
   lastBackgroundAt: number;
-  ticksSent: number;
-  ticksAcknowledged: number;
-  lastTickAckAt: number;
-  lastTickLatencyMs: number;
   renderRestarts: number;
   networkAvailable: boolean;
 
-  constructor(host: HostInfo, keeper: KeeperStatus, lastForegroundAt: number, lastBackgroundAt: number,
-    ticksSent: number, ticksAcknowledged: number, lastTickAckAt: number, lastTickLatencyMs: number,
-    renderRestarts: number, networkAvailable: boolean) {
+  constructor(host: HostInfo, lastForegroundAt: number, lastBackgroundAt: number, renderRestarts: number,
+    networkAvailable: boolean) {
     this.host = host;
-    this.keeper = keeper;
     this.lastForegroundAt = lastForegroundAt;
     this.lastBackgroundAt = lastBackgroundAt;
-    this.ticksSent = ticksSent;
-    this.ticksAcknowledged = ticksAcknowledged;
-    this.lastTickAckAt = lastTickAckAt;
-    this.lastTickLatencyMs = lastTickLatencyMs;
     this.renderRestarts = renderRestarts;
     this.networkAvailable = networkAvailable;
   }
@@ -237,15 +195,9 @@ export class ShellHost {
   readonly proxy: BridgeProxy;
   readonly bundle: WebBundle;
   private context: common.UIAbilityContext;
-  private keeper: BackgroundKeeper;
   private mainWindow: window.Window | null = null;
   private controller: webview.WebviewController | null = null;
   private foreground: boolean = false;
-  private tickTimer: number = -1;
-  private ticksSent: number = 0;
-  private ticksAcknowledged: number = 0;
-  private lastTickAckAt: number = 0;
-  private lastTickLatencyMs: number = 0;
   private lastForegroundAt: number = 0;
   private lastBackgroundAt: number = 0;
   private renderRestarts: number = 0;
@@ -274,11 +226,6 @@ export class ShellHost {
     this.context = context;
     this.proxy = new BridgeProxy(this.bridge);
     this.bundle = new WebBundle(context);
-    this.keeper = new BackgroundKeeper(context);
-    this.keeper.onLoss((reason: string): void => {
-      this.stopTicks();
-      this.bridge.emit('background.lost', new LossPayload(reason));
-    });
     this.bridge.setInfoProvider((): Object => this.hostInfo());
     this.registerHandlers();
     this.watchNetwork();
@@ -317,17 +264,17 @@ export class ShellHost {
     }
   }
 
+  /**
+   * The page drops its daemon connections on 'background', so the daemon pushes
+   * while HarmonyOS keeps the app frozen, and reconnects on 'active'.
+   */
   setForeground(foreground: boolean): void {
     this.foreground = foreground;
     const now: number = Date.now();
     if (foreground) {
       this.lastForegroundAt = now;
-      this.stopTicks();
     } else {
       this.lastBackgroundAt = now;
-      if (this.keeper.isActive()) {
-        this.startTicks();
-      }
     }
     this.bridge.emit('lifecycle', new LifecyclePayload(foreground ? 'active' : 'background', now));
   }
@@ -376,12 +323,11 @@ export class ShellHost {
   }
 
   private hostInfo(): HostInfo {
-    return new HostInfo(this.bundle.readStamp(), this.foreground, this.keeper.isActive(), notificationsEnabled());
+    return new HostInfo(this.bundle.readStamp(), this.foreground, notificationsEnabled());
   }
 
   private diagnostics(): Diagnostics {
-    return new Diagnostics(this.hostInfo(), this.keeper.status(), this.lastForegroundAt, this.lastBackgroundAt,
-      this.ticksSent, this.ticksAcknowledged, this.lastTickAckAt, this.lastTickLatencyMs, this.renderRestarts,
+    return new Diagnostics(this.hostInfo(), this.lastForegroundAt, this.lastBackgroundAt, this.renderRestarts,
       this.networkAvailable);
   }
 
@@ -404,21 +350,6 @@ export class ShellHost {
     bridge.handle('notifications.dismissAll', async (): Promise<Object | null> => {
       await dismissAllNotifications();
       return null;
-    });
-
-    bridge.handle('background.start', async (payload: Object | undefined): Promise<Object | null> => {
-      const status: KeeperStatus = await this.keeper.start((payload ?? new Object()) as StartInput);
-      if (status.active && !this.foreground) {
-        this.startTicks();
-      }
-      return status;
-    });
-    bridge.handle('background.stop', async (): Promise<Object | null> => {
-      this.stopTicks();
-      return await this.keeper.stop();
-    });
-    bridge.handle('background.status', async (): Promise<Object | null> => {
-      return this.keeper.status();
     });
 
     bridge.handle('push.token', async (): Promise<Object | null> => {
@@ -473,15 +404,6 @@ export class ShellHost {
       }
       return null;
     });
-    bridge.handle('tick.ack', async (payload: Object | undefined): Promise<Object | null> => {
-      const input: TickAckInput = (payload ?? new Object()) as TickAckInput;
-      this.ticksAcknowledged += 1;
-      this.lastTickAckAt = Date.now();
-      if (typeof input.sentAt === 'number') {
-        this.lastTickLatencyMs = this.lastTickAckAt - input.sentAt;
-      }
-      return null;
-    });
     bridge.handle('diagnostics', async (): Promise<Object | null> => {
       const diagnostics: Diagnostics = this.diagnostics();
       try {
@@ -506,23 +428,6 @@ export class ShellHost {
       }
       return null;
     });
-  }
-
-  private startTicks(): void {
-    if (this.tickTimer !== -1) {
-      return;
-    }
-    this.tickTimer = setInterval((): void => {
-      this.ticksSent += 1;
-      this.bridge.emit('tick', new TickPayload(Date.now()));
-    }, BACKGROUND_TICK_MS);
-  }
-
-  private stopTicks(): void {
-    if (this.tickTimer !== -1) {
-      clearInterval(this.tickTimer);
-      this.tickTimer = -1;
-    }
   }
 
   private clearBackTimer(): void {

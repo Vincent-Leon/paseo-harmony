@@ -11,8 +11,7 @@ supplies over a bridge:
 
 | Capability | How |
 | --- | --- |
-| Alerts when an agent finishes or needs permission | Huawei Push Kit through the daemon, also when Paseo is not running; local notifications over a live connection; a tap opens the agent |
-| Staying connected in the background | Optional: a DATA_TRANSFER continuous task, refreshed so the system keeps it |
+| Alerts when an agent finishes or needs permission | Huawei Push Kit through the daemon, whether Paseo runs or not; local notifications while it is open; a tap opens the agent |
 | Pairing | Scan Kit for the daemon's QR code; `paseo://` and pairing links from outside |
 | Back gesture | Closes the top overlay, then sheets and panels, then goes back, then leaves |
 | Dictation and voice | Microphone permission for `getUserMedia`; the screen stays on in voice mode |
@@ -33,14 +32,12 @@ entry/src/main/ets/
   shell/
     WebBundle.ets                serves rawfile/web under http://localhost:6767
     Bridge.ets                   window.paseoHarmony and the message protocol
-    ShellHost.ets                request handlers, lifecycle, back, ticks, network, system bars
-    BackgroundKeeper.ets         the continuous task
+    ShellHost.ets                request handlers, lifecycle, back, network, system bars
     Notifications.ets            local notifications
     DeviceServices.ets           permissions, pickers, Scan Kit, clipboard, links
     WebDownloads.ets             downloads and the save dialog
     PushKit.ets                  the Push Kit token
-  core/                          the M0 native relay client: NaCl in ArkTS and the transport,
-                                 kept for a native background channel and Push Kit
+  core/                          the M0 native relay client: NaCl in ArkTS and the transport
 entry/src/main/resources/rawfile/web/   the web bundle (generated, not committed)
 ```
 
