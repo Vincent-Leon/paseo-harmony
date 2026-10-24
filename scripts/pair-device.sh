@@ -8,6 +8,12 @@
 #
 # The device screen must be unlocked: in developer mode `aa start` cannot unlock
 # it and fails with 10106102.
+#
+# Not for a daemon with a password (daemon.auth.password). A link opened from
+# outside the app is saved without probing the host, so nothing asks for the
+# password, and since 0.13.0 the daemon refuses relay clients without it: the
+# host is saved and never connects. Pair those in the app instead, by QR code
+# or Paste pairing link, which probe first and ask for the password.
 set -eo pipefail
 
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"

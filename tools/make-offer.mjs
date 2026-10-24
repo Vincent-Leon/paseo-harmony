@@ -27,13 +27,19 @@ if (!relay?.enabled) {
   process.exit(1);
 }
 
+// The same defaults the daemon applies (server/pairing-offer.ts): a config that only says
+// `enabled` relays through Paseo's public relay, and only that relay implies TLS.
+const DEFAULT_RELAY_ENDPOINT = "relay.paseo.sh:443";
+const relayEndpoint = relay.endpoint ?? DEFAULT_RELAY_ENDPOINT;
+const relayUseTls = relay.useTls ?? relayEndpoint === DEFAULT_RELAY_ENDPOINT;
+
 const payload = {
   v: 2,
   serverId,
   daemonPublicKeyB64: keypair.publicKeyB64,
   relay: {
-    endpoint: relay.publicEndpoint ?? relay.endpoint,
-    useTls: relay.publicUseTls ?? relay.useTls ?? true,
+    endpoint: relay.publicEndpoint ?? relayEndpoint,
+    useTls: relay.publicUseTls ?? relayUseTls,
   },
 };
 
