@@ -10,6 +10,14 @@
       "2in1"
     ],
     "deliveryWithInstall": true,
+    // Push Kit identifies the app by its AppGallery Connect Client ID. Not a
+    // secret: it ships in every HAP.
+    "metadata": [
+      {
+        "name": "client_id",
+        "value": "6917619936172732849"
+      }
+    ],
     "installationFree": false,
     "pages": "$profile:main_pages",
     "abilities": [

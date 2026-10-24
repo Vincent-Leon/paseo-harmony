@@ -39,8 +39,13 @@ background* on:
    and the download template; anything else is a second notification, and on HarmonyOS 7 one more
    per refresh. Refreshing needs notification permission, which the task does not imply. It can
    only be started from the foreground; when the system cancels it anyway, the page starts it
-   again on the next return. The system also cancels a DATA_TRANSFER task whose transfer is too
-   slow, and an idle socket is slow, which is the deeper reason push is the real answer.
+   again on the next return. On HarmonyOS 7 none of that is possible: the task's notification has a content
+   type outside the public enum, publishing against it fails with 401, and
+   `updateBackgroundRunning` refuses DATA_TRANSFER tasks outright (9800005, "do not support
+   update"). Measured on a Mate XT 2, the system cancels the task about ten minutes after it
+   starts, reports reason 1, and freezes the process. The page restarts the task on the next
+   return to the foreground. Ten minutes of background is all a connection gets there, which is
+   why push is the real answer.
 2. **Page visibility that follows the app** (`src/harmony/visibility.ts` in the Paseo app). The app
    reads presence from `document.visibilityState`. A web view in a backgrounded app does not
    reliably go hidden, and a page that looks present keeps the daemon's alerts in-app, where nobody
