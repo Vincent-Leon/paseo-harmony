@@ -1,6 +1,6 @@
 {
   "app": {
-    "bundleName": "cn.vincentleon.paseo",
+    "bundleName": "tech.visionflow.paseo",
     "vendor": "vincentleon",
     "versionCode": 1013002,
     "versionName": "0.13.0",
