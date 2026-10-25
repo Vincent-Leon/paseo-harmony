@@ -1,8 +1,8 @@
 /*
  * Owns everything the shell does for the page, independent of the page's
  * component lifecycle: the bridge and its request handlers, app lifecycle and
- * back navigation, notification taps and deep links, network changes and the
- * system bar colours.
+ * back navigation, notification taps and deep links, network changes, the
+ * system bar colours and rotation on foldables.
  *
  * EntryAbility creates it and feeds it lifecycle; the Shell page attaches the
  * web view to it. Both reach the same instance through ShellHost.get().
@@ -18,6 +18,7 @@ import { hilog } from '@kit.PerformanceAnalysisKit';
 import BuildProfile from 'BuildProfile';
 import { BridgeProxy, HostBridge } from './Bridge';
 import { hapticTick, openExternal, scanQrCode, writeClipboard } from './DeviceServices';
+import { FoldRotation, RotationStatus } from './FoldRotation';
 import {
   DismissInput,
   dismissAllNotifications,
@@ -63,6 +64,10 @@ interface KeepScreenOnInput {
 interface LogInput {
   level?: string;
   message?: string;
+}
+
+interface RotationInput {
+  lockWhenFolded?: boolean;
 }
 
 interface BackResultInput {
@@ -172,15 +177,17 @@ class ActiveNotification {
 
 class Diagnostics {
   host: HostInfo;
+  rotation: RotationStatus;
   activeNotifications: ActiveNotification[] = [];
   lastForegroundAt: number;
   lastBackgroundAt: number;
   renderRestarts: number;
   networkAvailable: boolean;
 
-  constructor(host: HostInfo, lastForegroundAt: number, lastBackgroundAt: number, renderRestarts: number,
-    networkAvailable: boolean) {
+  constructor(host: HostInfo, rotation: RotationStatus, lastForegroundAt: number, lastBackgroundAt: number,
+    renderRestarts: number, networkAvailable: boolean) {
     this.host = host;
+    this.rotation = rotation;
     this.lastForegroundAt = lastForegroundAt;
     this.lastBackgroundAt = lastBackgroundAt;
     this.renderRestarts = renderRestarts;
@@ -194,6 +201,7 @@ export class ShellHost {
   readonly bridge: HostBridge = new HostBridge();
   readonly proxy: BridgeProxy;
   readonly bundle: WebBundle;
+  private readonly rotation: FoldRotation;
   private context: common.UIAbilityContext;
   private mainWindow: window.Window | null = null;
   private controller: webview.WebviewController | null = null;
@@ -226,6 +234,7 @@ export class ShellHost {
     this.context = context;
     this.proxy = new BridgeProxy(this.bridge);
     this.bundle = new WebBundle(context);
+    this.rotation = new FoldRotation(context);
     this.bridge.setInfoProvider((): Object => this.hostInfo());
     this.registerHandlers();
     this.watchNetwork();
@@ -233,6 +242,7 @@ export class ShellHost {
 
   attachWindow(mainWindow: window.Window): void {
     this.mainWindow = mainWindow;
+    this.rotation.attach(mainWindow);
   }
 
   attachController(controller: webview.WebviewController): void {
@@ -327,8 +337,8 @@ export class ShellHost {
   }
 
   private diagnostics(): Diagnostics {
-    return new Diagnostics(this.hostInfo(), this.lastForegroundAt, this.lastBackgroundAt, this.renderRestarts,
-      this.networkAvailable);
+    return new Diagnostics(this.hostInfo(), this.rotation.status(), this.lastForegroundAt, this.lastBackgroundAt,
+      this.renderRestarts, this.networkAvailable);
   }
 
   private registerHandlers(): void {
@@ -388,6 +398,16 @@ export class ShellHost {
       const input: KeepScreenOnInput = (payload ?? new Object()) as KeepScreenOnInput;
       await this.mainWindow?.setWindowKeepScreenOn(input.on === true);
       return null;
+    });
+    bridge.handle('rotation.status', async (): Promise<Object | null> => {
+      return this.rotation.status();
+    });
+    bridge.handle('rotation.set', async (payload: Object | undefined): Promise<Object | null> => {
+      const input: RotationInput = (payload ?? new Object()) as RotationInput;
+      if (typeof input.lockWhenFolded !== 'boolean') {
+        throw new Error('rotation.set needs lockWhenFolded');
+      }
+      return await this.rotation.setLockWhenFolded(input.lockWhenFolded);
     });
     bridge.handle('app.background', async (): Promise<Object | null> => {
       this.moveToBackground();

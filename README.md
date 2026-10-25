@@ -18,6 +18,7 @@ supplies over a bridge:
 | Attachments and downloads | System photo and document pickers; downloads end in a save dialog |
 | Links | Opened in the system browser |
 | Theme | Status bar and window colours follow the app's theme |
+| Rotation | A folded phone stays in portrait, unfolded it rotates; Settings > General turns it off |
 
 [docs/web-shell.md](docs/web-shell.md) records why the shell is built the way it is: the origin it
 serves from, how background alerts reach the shade, the bridge protocol, and what to check on a
@@ -33,6 +34,7 @@ entry/src/main/ets/
     WebBundle.ets                serves rawfile/web under http://localhost:6767
     Bridge.ets                   window.paseoHarmony and the message protocol
     ShellHost.ets                request handlers, lifecycle, back, network, system bars
+    FoldRotation.ets             portrait while a foldable phone is folded
     Notifications.ets            local notifications
     DeviceServices.ets           permissions, pickers, Scan Kit, clipboard, links
     WebDownloads.ets             downloads and the save dialog

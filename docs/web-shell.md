@@ -110,7 +110,7 @@ yet, for the same tap reaching it before the screen that routes it has mounted.
 | --- | --- |
 | `notifications.request` `.status` `.present` `.dismiss` `.dismissAll` | `lifecycle` |
 | `push.token` `scan.qr` `links.open` `clipboard.write` `haptics.tick` | `back`, answered with `back.result` |
-| `systemBars.set` `screen.keepOn` `app.background` | `notification.open` `link.open` |
+| `systemBars.set` `screen.keepOn` `rotation.status` `rotation.set` `app.background` | `notification.open` `link.open` |
 | `diagnostics` `log` | `network` |
 
 Notification taps reach the page as the `paseo:web-notification-click` event a browser

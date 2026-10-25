@@ -1,5 +1,8 @@
 #!/usr/bin/env bash
 # Builds a signed HAP and installs it on the connected device.
+#
+#   scripts/install.sh                          # the only connected device
+#   PASEO_DEVICE=<serial> scripts/install.sh    # one of several (hdc list targets)
 set -eo pipefail
 
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -32,10 +35,15 @@ raw = open('AppScope/app.json5').read()
 print(json.loads(re.sub(r'^\s*//.*$', '', raw, flags=re.M))['app']['bundleName'])
 ")"
 
+device=()
+if [[ -n "${PASEO_DEVICE:-}" ]]; then
+  device=(-t "$PASEO_DEVICE")
+fi
+
 # hdc exits 0 even when the device refuses the HAP, so success is read from its
 # output. 9568423 means this device's UDID is not in the debug profile: generate
 # the signature again in DevEco with the device connected (README > Signing).
-output="$(hdc install -r "$hap" 2>&1)"
+output="$(hdc "${device[@]}" install -r "$hap" 2>&1)"
 echo "$output"
 if ! grep -q "install bundle successfully" <<<"$output"; then
   echo "Install failed." >&2
@@ -44,5 +52,5 @@ fi
 
 # Installing does not restart a running app, so without this the device keeps
 # executing the previous build and the change under test silently does nothing.
-hdc shell aa force-stop "$bundle" >/dev/null 2>&1 || true
-hdc shell aa start -b "$bundle" -a EntryAbility >/dev/null 2>&1 || true
+hdc "${device[@]}" shell aa force-stop "$bundle" >/dev/null 2>&1 || true
+hdc "${device[@]}" shell aa start -b "$bundle" -a EntryAbility >/dev/null 2>&1 || true
