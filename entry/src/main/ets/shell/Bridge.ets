@@ -29,6 +29,14 @@ export const BRIDGE_OBJECT_NAME: string = 'paseoHarmony';
 export const BRIDGE_SYNC_METHODS: string[] = ['hostInfo'];
 export const BRIDGE_ASYNC_METHODS: string[] = ['post'];
 
+/**
+ * What this shell offers the page: request types, events and their payload fields. A downloaded
+ * web bundle states the level it needs (`shellApi` in harmony-web.json), and the shell serves it
+ * only when that is not above this. Raise it when the page starts relying on something new here;
+ * the Paseo fork's .fork/harmony-shell-api then names the new level for the bundles it builds.
+ */
+export const SHELL_API: number = 1;
+
 /** A request from the page. An id of 0 means nobody waits for the answer. */
 interface BridgeRequest {
   id: number;

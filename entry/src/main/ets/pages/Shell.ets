@@ -102,7 +102,7 @@ struct Shell {
             return false;
           })
           .onPageBegin(() => {
-            this.host.bridge.pageReset();
+            this.host.pageBegan();
           })
           .onPermissionRequest((event: OnPermissionRequestEvent) => {
             answerWebPermission(this.host.getContext(), event.request, APP_ORIGIN);

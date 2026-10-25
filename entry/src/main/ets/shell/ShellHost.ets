@@ -2,7 +2,7 @@
  * Owns everything the shell does for the page, independent of the page's
  * component lifecycle: the bridge and its request handlers, app lifecycle and
  * back navigation, notification taps and deep links, network changes, the
- * system bar colours and rotation on foldables.
+ * system bar colours, rotation on foldables, and which web bundle is served.
  *
  * EntryAbility creates it and feeds it lifecycle; the Shell page attaches the
  * web view to it. Both reach the same instance through ShellHost.get().
@@ -16,7 +16,9 @@ import { connection } from '@kit.NetworkKit';
 import { notificationManager } from '@kit.NotificationKit';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import BuildProfile from 'BuildProfile';
-import { BridgeProxy, HostBridge } from './Bridge';
+import { BridgeProxy, HostBridge, SHELL_API } from './Bridge';
+import { BUILTIN_BUNDLE_ID, BundleSource, BundleStore, RawfileSource } from './BundleStore';
+import { BundleUpdater, RELEASES, UpdateStatus } from './BundleUpdater';
 import { hapticTick, openExternal, scanQrCode, writeClipboard } from './DeviceServices';
 import { FoldRotation, RotationStatus } from './FoldRotation';
 import {
@@ -39,6 +41,12 @@ const TAG: string = 'PaseoShell';
 const BACK_TIMEOUT_MS: number = 600;
 
 const NETWORK_SETTLE_MS: number = 1500;
+
+/** How long a downloaded bundle gets to post `ready` before the shell gives up on it. */
+const BOOT_TIMEOUT_MS: number = 30000;
+
+/** Lets the page start before an update check competes with it for the network. */
+const UPDATE_CHECK_DELAY_MS: number = 15000;
 
 // The web app's own pre-render background (index.html), so nothing flashes before it paints.
 const DARK_BACKGROUND: string = '#181B1A';
@@ -64,6 +72,18 @@ interface KeepScreenOnInput {
 interface LogInput {
   level?: string;
   message?: string;
+}
+
+interface BundleCheckInput {
+  releases?: string;
+}
+
+class BundleCheckResult {
+  result: string;
+
+  constructor(result: string) {
+    this.result = result;
+  }
 }
 
 interface RotationInput {
@@ -151,11 +171,14 @@ class HostInfo {
   apiVersion: number = deviceInfo.sdkApiVersion;
   // Scan Kit is absent on some 2in1 devices; the page hides its scan button then.
   canScan: boolean = canIUse('SystemCapability.Multimedia.Scan.ScanBarcode');
+  shellApi: number = SHELL_API;
+  bundleId: string;
   bundleStamp: string;
   foreground: boolean;
   notificationsEnabled: boolean;
 
-  constructor(bundleStamp: string, foreground: boolean, notifications: boolean) {
+  constructor(bundleId: string, bundleStamp: string, foreground: boolean, notifications: boolean) {
+    this.bundleId = bundleId;
     this.bundleStamp = bundleStamp;
     this.foreground = foreground;
     this.notificationsEnabled = notifications;
@@ -177,6 +200,7 @@ class ActiveNotification {
 
 class Diagnostics {
   host: HostInfo;
+  bundle: UpdateStatus;
   rotation: RotationStatus;
   activeNotifications: ActiveNotification[] = [];
   lastForegroundAt: number;
@@ -184,9 +208,10 @@ class Diagnostics {
   renderRestarts: number;
   networkAvailable: boolean;
 
-  constructor(host: HostInfo, rotation: RotationStatus, lastForegroundAt: number, lastBackgroundAt: number,
-    renderRestarts: number, networkAvailable: boolean) {
+  constructor(host: HostInfo, bundle: UpdateStatus, rotation: RotationStatus, lastForegroundAt: number,
+    lastBackgroundAt: number, renderRestarts: number, networkAvailable: boolean) {
     this.host = host;
+    this.bundle = bundle;
     this.rotation = rotation;
     this.lastForegroundAt = lastForegroundAt;
     this.lastBackgroundAt = lastBackgroundAt;
@@ -201,6 +226,9 @@ export class ShellHost {
   readonly bridge: HostBridge = new HostBridge();
   readonly proxy: BridgeProxy;
   readonly bundle: WebBundle;
+  private readonly store: BundleStore;
+  private readonly builtIn: BundleSource;
+  private readonly updater: BundleUpdater;
   private readonly rotation: FoldRotation;
   private context: common.UIAbilityContext;
   private mainWindow: window.Window | null = null;
@@ -215,6 +243,9 @@ export class ShellHost {
   private networkTimer: number = -1;
   private netConnection: connection.NetConnection | null = null;
   private pageSetSystemBars: boolean = false;
+  private bootTimer: number = -1;
+  private bootCheckPending: boolean = false;
+  private updateTimer: number = -1;
 
   static create(context: common.UIAbilityContext): ShellHost {
     if (instance === null) {
@@ -233,7 +264,15 @@ export class ShellHost {
   private constructor(context: common.UIAbilityContext) {
     this.context = context;
     this.proxy = new BridgeProxy(this.bridge);
-    this.bundle = new WebBundle(context);
+    this.store = new BundleStore(context);
+    this.builtIn = new RawfileSource(context);
+    const serving: BundleSource = this.store.choose(this.builtIn);
+    this.bundle = new WebBundle(serving);
+    this.updater = new BundleUpdater(context, this.store, serving, this.builtIn);
+    this.bridge.onReady((): void => {
+      this.pageBooted();
+    });
+    hilog.info(DOMAIN, TAG, 'serving web bundle %{public}s (%{public}s)', serving.id, serving.builtAt);
     this.rotation = new FoldRotation(context);
     this.bridge.setInfoProvider((): Object => this.hostInfo());
     this.registerHandlers();
@@ -283,10 +322,20 @@ export class ShellHost {
     const now: number = Date.now();
     if (foreground) {
       this.lastForegroundAt = now;
+      if (this.bootCheckPending && !this.bridge.isPageReady()) {
+        this.armBootCheck();
+      }
+      this.scheduleUpdateCheck();
     } else {
       this.lastBackgroundAt = now;
     }
     this.bridge.emit('lifecycle', new LifecyclePayload(foreground ? 'active' : 'background', now));
+  }
+
+  /** The web view started loading the page (navigation, reload, recovery from a render crash). */
+  pageBegan(): void {
+    this.bridge.pageReset();
+    this.armBootCheck();
   }
 
   /** Called from the page's onBackPress, which always consumes the press. */
@@ -333,12 +382,12 @@ export class ShellHost {
   }
 
   private hostInfo(): HostInfo {
-    return new HostInfo(this.bundle.readStamp(), this.foreground, notificationsEnabled());
+    return new HostInfo(this.bundle.current().id, this.bundle.readStamp(), this.foreground, notificationsEnabled());
   }
 
   private diagnostics(): Diagnostics {
-    return new Diagnostics(this.hostInfo(), this.rotation.status(), this.lastForegroundAt, this.lastBackgroundAt,
-      this.renderRestarts, this.networkAvailable);
+    return new Diagnostics(this.hostInfo(), this.updater.status(), this.rotation.status(), this.lastForegroundAt,
+      this.lastBackgroundAt, this.renderRestarts, this.networkAvailable);
   }
 
   private registerHandlers(): void {
@@ -409,6 +458,13 @@ export class ShellHost {
       }
       return await this.rotation.setLockWhenFolded(input.lockWhenFolded);
     });
+    if (BuildProfile.DEBUG) {
+      // Debug builds only: check for a bundle now, optionally from another releases URL.
+      bridge.handle('bundle.check', async (payload: Object | undefined): Promise<Object | null> => {
+        const input: BundleCheckInput = (payload ?? new Object()) as BundleCheckInput;
+        return new BundleCheckResult(await this.updater.checkNow(input.releases ?? RELEASES));
+      });
+    }
     bridge.handle('app.background', async (): Promise<Object | null> => {
       this.moveToBackground();
       return null;
@@ -448,6 +504,70 @@ export class ShellHost {
       }
       return null;
     });
+  }
+
+  /**
+   * A downloaded bundle has to reach `ready` within BOOT_TIMEOUT_MS of the page starting, counted
+   * only while the app is in front: a frozen app boots nothing. The built-in bundle is not
+   * checked; it is what the shell falls back to.
+   */
+  private armBootCheck(): void {
+    this.clearBootTimer();
+    this.bootCheckPending = false;
+    if (this.bundle.current().id === BUILTIN_BUNDLE_ID) {
+      return;
+    }
+    if (!this.foreground) {
+      this.bootCheckPending = true;
+      return;
+    }
+    this.bootTimer = setTimeout((): void => {
+      this.bootTimer = -1;
+      if (this.bridge.isPageReady()) {
+        return;
+      }
+      if (!this.foreground) {
+        this.bootCheckPending = true;
+        return;
+      }
+      this.bootFailed();
+    }, BOOT_TIMEOUT_MS);
+  }
+
+  private pageBooted(): void {
+    this.clearBootTimer();
+    this.bootCheckPending = false;
+  }
+
+  private bootFailed(): void {
+    const failed: BundleSource = this.bundle.current();
+    hilog.error(DOMAIN, TAG, 'web bundle %{public}s never became ready; serving the built-in one', failed.id);
+    this.store.markBad(failed.id);
+    this.bundle.switchTo(this.builtIn);
+    try {
+      this.controller?.loadUrl(APP_ENTRY_URL);
+    } catch (error) {
+      hilog.error(DOMAIN, TAG, 'reload with the built-in bundle failed');
+    }
+  }
+
+  private clearBootTimer(): void {
+    if (this.bootTimer !== -1) {
+      clearTimeout(this.bootTimer);
+      this.bootTimer = -1;
+    }
+  }
+
+  private scheduleUpdateCheck(): void {
+    if (this.updateTimer !== -1) {
+      return;
+    }
+    this.updateTimer = setTimeout((): void => {
+      this.updateTimer = -1;
+      if (this.foreground) {
+        this.updater.maybeCheck();
+      }
+    }, UPDATE_CHECK_DELAY_MS);
   }
 
   private clearBackTimer(): void {

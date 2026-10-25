@@ -1,5 +1,6 @@
 /*
- * Serves the Paseo web build out of rawfile/web under a fixed origin.
+ * Serves the Paseo web build under a fixed origin, from rawfile/web or from a bundle the shell
+ * downloaded (BundleStore).
  *
  * The origin is http://localhost:6767 on purpose, and it must never change:
  *
@@ -21,9 +22,9 @@
  * answered here, before it reaches the network.
  */
 
-import { common } from '@kit.AbilityKit';
 import { util } from '@kit.ArkTS';
 import { hilog } from '@kit.PerformanceAnalysisKit';
+import { BundleSource } from './BundleStore';
 
 const DOMAIN: number = 0x0001;
 const TAG: string = 'PaseoBundle';
@@ -31,7 +32,6 @@ const TAG: string = 'PaseoBundle';
 export const APP_ORIGIN: string = 'http://localhost:6767';
 export const APP_ENTRY_URL: string = `${APP_ORIGIN}/`;
 
-const BUNDLE_ROOT: string = 'web';
 const INDEX_PATH: string = 'index.html';
 
 class MimeRule {
@@ -122,16 +122,23 @@ function looksLikeRoute(path: string): boolean {
   return lastSegment.indexOf('.') < 0;
 }
 
-function toArrayBuffer(bytes: Uint8Array): ArrayBuffer {
-  return bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer;
-}
-
 export class WebBundle {
-  private context: common.Context;
+  private source: BundleSource;
   private indexBytes: ArrayBuffer | null = null;
 
-  constructor(context: common.Context) {
-    this.context = context;
+  constructor(source: BundleSource) {
+    this.source = source;
+  }
+
+  /** The bundle being served: 'builtin', or the id of a download. */
+  current(): BundleSource {
+    return this.source;
+  }
+
+  /** Serves another bundle from the next request on; the caller reloads the page. */
+  switchTo(source: BundleSource): void {
+    this.source = source;
+    this.indexBytes = null;
   }
 
   /** False when the HAP was built without running scripts/sync-web.sh first. */
@@ -190,11 +197,7 @@ export class WebBundle {
   }
 
   private read(path: string): ArrayBuffer | null {
-    try {
-      return toArrayBuffer(this.context.resourceManager.getRawFileContentSync(`${BUNDLE_ROOT}/${path}`));
-    } catch (error) {
-      return null;
-    }
+    return this.source.read(path);
   }
 
   private respond(code: number, reason: string, rule: MimeRule, body: ArrayBuffer): WebResourceResponse {
@@ -206,8 +209,8 @@ export class WebBundle {
       response.setResponseEncoding('utf-8');
     }
     const headers: Header[] = [
-      // The bundle only changes with the HAP, but a cached index.html that points
-      // at chunk names from the previous build would load a blank app.
+      // A cached index.html that points at chunk names from another build would
+      // load a blank app, and the bundle changes with every HAP and download.
       { headerKey: 'Cache-Control', headerValue: 'no-cache' },
       { headerKey: 'Content-Type', headerValue: rule.text ? `${rule.mime}; charset=utf-8` : rule.mime },
     ];
