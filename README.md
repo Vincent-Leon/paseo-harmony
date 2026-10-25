@@ -19,10 +19,11 @@ supplies over a bridge:
 | Links | Opened in the system browser |
 | Theme | Status bar and window colours follow the app's theme |
 | Rotation | A folded phone stays in portrait, unfolded it rotates; Settings > General turns it off |
+| Updates | The web app updates from signed bundles in the Paseo fork's releases; only shell changes need a new HAP |
 
 [docs/web-shell.md](docs/web-shell.md) records why the shell is built the way it is: the origin it
-serves from, how background alerts reach the shade, the bridge protocol, and what to check on a
-device when something does not arrive.
+serves from, how the web app updates, how background alerts reach the shade, the bridge protocol,
+and what to check on a device when something does not arrive.
 
 ## Layout
 
@@ -31,7 +32,9 @@ entry/src/main/ets/
   entryability/EntryAbility.ets  lifecycle, notification taps, deep links
   pages/Shell.ets                the web view and its callbacks
   shell/
-    WebBundle.ets                serves rawfile/web under http://localhost:6767
+    WebBundle.ets                serves the web bundle under http://localhost:6767
+    BundleStore.ets              the built-in and downloaded bundles, and which one is served
+    BundleUpdater.ets            fetches, verifies and installs bundles from the fork's releases
     Bridge.ets                   window.paseoHarmony and the message protocol
     ShellHost.ets                request handlers, lifecycle, back, network, system bars
     FoldRotation.ets             portrait while a foldable phone is folded
@@ -40,7 +43,7 @@ entry/src/main/ets/
     WebDownloads.ets             downloads and the save dialog
     PushKit.ets                  the Push Kit token
   core/                          the M0 native relay client: NaCl in ArkTS and the transport
-entry/src/main/resources/rawfile/web/   the web bundle (generated, not committed)
+entry/src/main/resources/rawfile/web/   the built-in web bundle (generated, not committed)
 ```
 
 The page side lives in the Paseo app as `src/harmony/` and the `*.harmony.ts` modules beside the

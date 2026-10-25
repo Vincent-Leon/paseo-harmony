@@ -1,8 +1,8 @@
 # The web shell
 
-What the shell code cannot tell you: why the page is served the way it is, how an alert reaches the
-notification shade while the app is in the background, and what to look at on a device when it
-does not.
+What the shell code cannot tell you: why the page is served the way it is, how the web app updates
+without a new HAP, how an alert reaches the notification shade while the app is in the background,
+and what to look at on a device when it does not.
 
 ## The origin is `http://localhost:6767`, forever
 
@@ -23,8 +23,40 @@ on the device; the interceptor is the server. Every part of the choice is load-b
   page's localStorage and IndexedDB. Change the origin and the next install is an empty app.
 
 Unknown paths without a file extension get `index.html`, so a reload on a deep route boots the
-single-page app. Every response says `Cache-Control: no-cache`: the bundle changes with the HAP,
-and a cached `index.html` naming the previous build's chunks loads a blank page.
+single-page app. Every response says `Cache-Control: no-cache`: the bundle changes with every HAP
+and every download, and a cached `index.html` naming another build's chunks loads a blank page.
+
+## Web app updates
+
+Only a change to the shell needs a new HAP. The web app updates from the Paseo fork's latest
+release, which carries `harmony-web.zip`, the manifest `harmony-web.json` naming the zip's size and
+SHA-256, and `harmony-web.json.sig`. The shell checks 15 seconds after it comes to the front, at
+most every six hours, and 30 minutes after a check that failed.
+
+- **A signature decides what runs.** The manifest counts only if it verifies against the Ed25519
+  key pinned in `BundleUpdater.ets`, and the zip only if it matches the manifest. GitHub and the
+  network are not trusted, so a mirror would be as safe as the release. The private key and its
+  rotation are in the fork's `.fork/README.md`.
+- **The newest compatible bundle by build time is served**, the built-in one included, so a HAP
+  installed from a newer checkout serves its own bundle. A download takes over at the next launch,
+  never under a running page.
+- **A bundle that does not boot is dropped.** If the page has not posted `ready` 30 seconds after it
+  started loading, counted while the app is in front, the shell marks the bundle bad, never serves
+  it again, and reloads with the built-in one.
+- **`SHELL_API` gates what a bundle may expect.** A bundle states the level it needs (from
+  `.fork/harmony-shell-api` in the fork) and a shell below it keeps the bundle it has. Raise both
+  together when the page starts relying on something new in the shell.
+
+From mainland mobile networks GitHub often does not answer: a check on cellular hung for 112 s and
+failed with code 2300056, while the same check on Wi-Fi got its answer in five seconds. The retry
+after 30 minutes picks the update up once the device is on Wi-Fi.
+
+Debug builds answer `bundle.check`, which checks at once and takes an optional `releases` URL. To
+try a bundle before it is released, serve a directory laid out like the release
+(`latest/download/harmony-web.json` and `.sig`, `download/<tag>/harmony-web.zip`), forward it with
+`hdc rport tcp:8899 tcp:8899`, and pass `http://127.0.0.1:8899`. The signature is checked all the
+same, so sign the manifest with `.fork/sign-harmony-web.mjs`. `diagnostics` reports the bundle in
+use and the last check's result.
 
 ## How an alert reaches the shade
 
@@ -111,7 +143,7 @@ yet, for the same tap reaching it before the screen that routes it has mounted.
 | `notifications.request` `.status` `.present` `.dismiss` `.dismissAll` | `lifecycle` |
 | `push.token` `scan.qr` `links.open` `clipboard.write` `haptics.tick` | `back`, answered with `back.result` |
 | `systemBars.set` `screen.keepOn` `rotation.status` `rotation.set` `app.background` | `notification.open` `link.open` |
-| `diagnostics` `log` | `network` |
+| `diagnostics` `log` `bundle.check` (debug builds) | `network` |
 
 Notification taps reach the page as the `paseo:web-notification-click` event a browser
 notification click raises, so the app routes them with code that exists on every release.
