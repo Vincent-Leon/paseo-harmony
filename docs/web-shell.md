@@ -29,12 +29,12 @@ and every download, and a cached `index.html` naming another build's chunks load
 ## Web app updates
 
 Only a change to the shell needs a new HAP. The web app updates from the Paseo fork's latest
-release, which carries `harmony-web.zip`, the manifest `harmony-web.json` naming the zip's size and
+release on Gitea (`Vincent_Leon/paseo-releases`), which carries `harmony-web.zip`, the manifest `harmony-web.json` naming the zip's size and
 SHA-256, and `harmony-web.json.sig`. The shell checks 15 seconds after it comes to the front, at
 most every six hours, and 30 minutes after a check that failed.
 
 - **A signature decides what runs.** The manifest counts only if it verifies against the Ed25519
-  key pinned in `BundleUpdater.ets`, and the zip only if it matches the manifest. GitHub and the
+  key pinned in `BundleUpdater.ets`, and the zip only if it matches the manifest. Gitea and the
   network are not trusted, so a mirror would be as safe as the release. The private key and its
   rotation are in the fork's `.fork/README.md`.
 - **The newest compatible bundle by build time is served**, the built-in one included, so a HAP
@@ -47,13 +47,12 @@ most every six hours, and 30 minutes after a check that failed.
   `.fork/harmony-shell-api` in the fork) and a shell below it keeps the bundle it has. Raise both
   together when the page starts relying on something new in the shell.
 
-From mainland mobile networks GitHub often does not answer: a check on cellular hung for 112 s and
-failed with code 2300056, while the same check on Wi-Fi got its answer in five seconds. The retry
-after 30 minutes picks the update up once the device is on Wi-Fi.
+Releases were on GitHub until v0.22.3. From mainland mobile networks GitHub often did not answer: a
+check on cellular hung for 112 s and failed with code 2300056.
 
 Debug builds answer `bundle.check`, which checks at once and takes an optional `releases` URL. To
 try a bundle before it is released, serve a directory laid out like the release
-(`latest/download/harmony-web.json` and `.sig`, `download/<tag>/harmony-web.zip`), forward it with
+(`download/latest/harmony-web.json` and `.sig`, `download/<tag>/harmony-web.zip`), forward it with
 `hdc rport tcp:8899 tcp:8899`, and pass `http://127.0.0.1:8899`. The signature is checked all the
 same, so sign the manifest with `.fork/sign-harmony-web.mjs`. `diagnostics` reports the bundle in
 use and the last check's result.
