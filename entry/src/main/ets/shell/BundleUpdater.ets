@@ -25,8 +25,8 @@ import { BundleManifest, BundleSource, BundleStore, bundleIdFor, ManifestZip } f
 const DOMAIN: number = 0x0001;
 const TAG: string = 'PaseoBundle';
 
-/** Where bundles come from: the Paseo fork's releases on Gitea. */
-export const RELEASES: string = 'https://gitea.vincentleon.cn/Vincent_Leon/paseo-releases/releases';
+/** Where bundles come from: the Paseo fork's GitHub releases. */
+export const RELEASES: string = 'https://github.com/Vincent-Leon/paseo/releases';
 
 /** Ed25519 SubjectPublicKeyInfo, DER in base64; .fork/harmony-web-signing.pub in the Paseo fork. */
 const SIGNING_KEY: string = 'MCowBQYDK2VwAyEAb5Z+ROxW6YanmV5G89NDfB1LsA8TFWMX0QbntVxRk0U=';
@@ -184,7 +184,7 @@ export class BundleUpdater {
   }
 
   /**
-   * Checks now, against `releases` laid out like Gitea's: download/latest/<manifest> and
+   * Checks now, against `releases` laid out like GitHub's: latest/download/<manifest> and
    * download/<tag>/<zip>. For debug builds only (ShellHost), to try a bundle served from the
    * development machine; the signature is checked all the same.
    */
@@ -228,7 +228,7 @@ export class BundleUpdater {
   }
 
   private async check(releases: string): Promise<CheckOutcome> {
-    const manifestUrl: string = `${releases}/download/latest/harmony-web.json`;
+    const manifestUrl: string = `${releases}/latest/download/harmony-web.json`;
     const manifestBytes: ArrayBuffer = await fetchBytes(manifestUrl, MAX_MANIFEST_BYTES);
     const signature: string = decodeText(await fetchBytes(`${manifestUrl}.sig`, MAX_SIGNATURE_BYTES));
     if (!(await signatureVerifies(manifestBytes, signature))) {
