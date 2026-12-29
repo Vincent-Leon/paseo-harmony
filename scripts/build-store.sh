@@ -28,7 +28,7 @@ web_version="$(node -p "JSON.parse(fs.readFileSync('$web/paseo-bundle.json','utf
 if grep -rn "{{" entry/src/main/resources/rawfile/legal; then
   problems+=("the legal documents still have blanks")
 fi
-grep -q "v$version\$" entry/src/main/resources/rawfile/legal/source.txt || problems+=("legal/source.txt names another version")
+grep -qF "（v${version}）" entry/src/main/resources/rawfile/legal/source.txt || problems+=("legal/source.txt names another version")
 signing="${PASEO_STORE_SIGNING_DIR:-$HOME/.paseo-harmony-signing/store}"
 for file in release.p12 password release.cer release.p7b; do
   [[ -f "$signing/$file" ]] || problems+=("no $signing/$file")
