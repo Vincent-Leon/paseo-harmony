@@ -104,7 +104,8 @@ you should never believe you signed a build that you did not.
 
 The store build is signed apart from that, with `~/.paseo-harmony-signing/store`: `release.p12` and
 `password` are the release key, and AppGallery Connect issues `release.cer` (a release certificate)
-from `release.csr` and then `release.p7b` (a release profile for this bundle name). The key signs
+from `release.csr` and then `release.p7b` (a release profile for this bundle name). The certificate file has to
+hold the whole chain, this one first, then Huawei's intermediate and root. The key signs
 every update, so back up the directory.
 
 ## Licence
