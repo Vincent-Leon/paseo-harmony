@@ -102,6 +102,11 @@ again with that device connected.
 directory with no `signingConfigs.json` is a hard error rather than a silent fallback to unsigned —
 you should never believe you signed a build that you did not.
 
+The store build is signed apart from that, with `~/.paseo-harmony-signing/store`: `release.p12` and
+`password` are the release key, and AppGallery Connect issues `release.cer` (a release certificate)
+from `release.csr` and then `release.p7b` (a release profile for this bundle name). The key signs
+every update, so back up the directory.
+
 ## Upstream
 
 Tracks `getpaseo/paseo`. Push needs the daemon's pluggable push providers with the Huawei

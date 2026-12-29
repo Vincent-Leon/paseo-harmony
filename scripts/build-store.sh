@@ -5,7 +5,8 @@
 #   scripts/build-store.sh --draft   # to look at on a device while things are still missing
 #
 # It takes the web app from rawfile/web, which has to be the Paseo release this version is named
-# after. Signed when signingConfigs.json holds a config named "store" (README > Signing).
+# after. Signed with the release key, certificate and profile in ~/.paseo-harmony-signing/store
+# (README > Signing).
 set -euo pipefail
 
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -28,9 +29,10 @@ if grep -rn "{{" entry/src/main/resources/rawfile/legal; then
   problems+=("the legal documents still have blanks")
 fi
 grep -q "v$version\$" entry/src/main/resources/rawfile/legal/source.txt || problems+=("legal/source.txt names another version")
-if ! grep -q '"name": *"store"' "${PASEO_SIGNING_DIR:-/nonexistent}/signingConfigs.json" 2>/dev/null; then
-  problems+=("no signing config named store")
-fi
+signing="${PASEO_STORE_SIGNING_DIR:-$HOME/.paseo-harmony-signing/store}"
+for file in release.p12 password release.cer release.p7b; do
+  [[ -f "$signing/$file" ]] || problems+=("no $signing/$file")
+done
 
 if (( ${#problems[@]} > 0 )); then
   printf 'Not ready for AppGallery: %s\n' "${problems[@]}" >&2
@@ -53,4 +55,14 @@ for file in "$hap"/*.hap; do
     exit 1
   fi
 done
+if [[ -f "$signing/release.cer" && -f "$signing/release.p7b" ]]; then
+  password="$(cat "$signing/password")"
+  signed="build/outputs/store/paseo-$version.app"
+  java -jar "$DEVECO_SDK_HOME/default/openharmony/toolchains/lib/hap-sign-tool.jar" sign-app \
+    -mode localSign -signAlg SHA256withECDSA -keyAlias paseo-release -keyPwd "$password" \
+    -keystoreFile "$signing/release.p12" -keystorePwd "$password" \
+    -appCertFile "$signing/release.cer" -profileFile "$signing/release.p7b" \
+    -inFile "$app" -outFile "$signed"
+  [[ -f "$signed" ]] || { echo "Signing failed." >&2; exit 1; }
+fi
 ls -la build/outputs/store/*.app
