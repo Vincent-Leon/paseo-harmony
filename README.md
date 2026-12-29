@@ -107,6 +107,11 @@ The store build is signed apart from that, with `~/.paseo-harmony-signing/store`
 from `release.csr` and then `release.p7b` (a release profile for this bundle name). The key signs
 every update, so back up the directory.
 
+## Licence
+
+Apache-2.0, like Paseo; see [LICENSE](LICENSE). This is a community client, not an official Paseo
+build. The Paseo name and icon belong to their owner and are not covered by the licence.
+
 ## Upstream
 
 Tracks `getpaseo/paseo`. Push needs the daemon's pluggable push providers with the Huawei

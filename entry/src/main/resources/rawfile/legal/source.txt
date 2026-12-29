@@ -5,6 +5,9 @@ Copyright (c) 2025-present Mohamed Boudra
 项目地址：https://github.com/getpaseo/paseo
 我们为适配鸿蒙系统修改了其中的文件，修改版的源代码见：https://github.com/Vincent-Leon/paseo
 
+## 鸿蒙外壳
+依据 Apache 许可证 2.0 版发布，源代码：https://github.com/Vincent-Leon/paseo-harmony
+
 ## 第三方组件
 界面程序使用的开源组件及其许可证，列在上述源代码仓库的 package-lock.json 中。
 鸿蒙外壳移植了 TweetNaCl.js（公有领域）的加密算法。
