@@ -19,14 +19,16 @@ import { util } from '@kit.ArkTS';
 import { cryptoFramework } from '@kit.CryptoArchitectureKit';
 import { http } from '@kit.NetworkKit';
 import { hilog } from '@kit.PerformanceAnalysisKit';
-import { SHELL_API } from './Bridge';
-import { BundleManifest, BundleSource, BundleStore, bundleIdFor, ManifestZip } from './BundleStore';
+import { SHELL_API } from 'entry/ets/shell/Bridge';
+import { BundleSource } from 'entry/ets/shell/BundleSource';
+import { UpdateStatus, WebUpdates } from 'entry/ets/shell/WebUpdates';
+import { BundleManifest, BundleStore, bundleIdFor, ManifestZip } from './BundleStore';
 
 const DOMAIN: number = 0x0001;
 const TAG: string = 'PaseoBundle';
 
 /** Where bundles come from: the Paseo fork's GitHub releases. */
-export const RELEASES: string = 'https://github.com/Vincent-Leon/paseo/releases';
+const RELEASES: string = 'https://github.com/Vincent-Leon/paseo/releases';
 
 /** Ed25519 SubjectPublicKeyInfo, DER in base64; .fork/harmony-web-signing.pub in the Paseo fork. */
 const SIGNING_KEY: string = 'MCowBQYDK2VwAyEAb5Z+ROxW6YanmV5G89NDfB1LsA8TFWMX0QbntVxRk0U=';
@@ -42,23 +44,6 @@ const RETRY_INTERVAL_MS: number = 30 * 60 * 1000;
 
 const PREFERENCES_NAME: string = 'paseo-shell';
 const NEXT_CHECK_KEY: string = 'bundleNextCheckAt';
-
-export class UpdateStatus {
-  servingId: string;
-  servingBuiltAt: string;
-  shellApi: number = SHELL_API;
-  lastResult: string;
-  checkedAt: number;
-  nextCheckAt: number;
-
-  constructor(serving: BundleSource, lastResult: string, checkedAt: number, nextCheckAt: number) {
-    this.servingId = serving.id;
-    this.servingBuiltAt = serving.builtAt;
-    this.lastResult = lastResult;
-    this.checkedAt = checkedAt;
-    this.nextCheckAt = nextCheckAt;
-  }
-}
 
 class CheckOutcome {
   result: string;
@@ -148,9 +133,9 @@ function manifestProblem(manifest: BundleManifest): string {
   return '';
 }
 
-export class BundleUpdater {
+export class BundleUpdater implements WebUpdates {
+  readonly serving: BundleSource;
   private readonly store: BundleStore;
-  private readonly serving: BundleSource;
   private readonly builtIn: BundleSource;
   private readonly prefs: preferences.Preferences | null;
   private checking: boolean = false;
@@ -158,9 +143,9 @@ export class BundleUpdater {
   private checkedAt: number = 0;
   private nextCheckAt: number = 0;
 
-  constructor(context: common.Context, store: BundleStore, serving: BundleSource, builtIn: BundleSource) {
-    this.store = store;
-    this.serving = serving;
+  constructor(context: common.Context, builtIn: BundleSource) {
+    this.store = new BundleStore(context);
+    this.serving = this.store.choose(builtIn);
     this.builtIn = builtIn;
     this.prefs = openPreferences(context);
     if (this.prefs !== null) {
@@ -188,11 +173,16 @@ export class BundleUpdater {
    * download/<tag>/<zip>. For debug builds only (ShellHost), to try a bundle served from the
    * development machine; the signature is checked all the same.
    */
-  async checkNow(releases: string): Promise<string> {
+  async checkNow(releases: string | undefined): Promise<string> {
     if (this.checking) {
       return 'a check is already running';
     }
-    return await this.run(releases);
+    return await this.run(releases ?? RELEASES);
+  }
+
+  /** Never serves this bundle again: it did not reach `ready`. */
+  markBad(id: string): void {
+    this.store.markBad(id);
   }
 
   private async run(releases: string): Promise<string> {

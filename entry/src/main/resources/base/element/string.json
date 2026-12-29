@@ -15,6 +15,70 @@
     {
       "name": "microphone_reason",
       "value": "Used for dictation and voice mode when you start them."
+    },
+    {
+      "name": "back",
+      "value": "Back"
+    },
+    {
+      "name": "cancel",
+      "value": "Cancel"
+    },
+    {
+      "name": "agree",
+      "value": "Agree and continue"
+    },
+    {
+      "name": "disagree",
+      "value": "Disagree and exit"
+    },
+    {
+      "name": "privacy_policy",
+      "value": "Privacy Policy"
+    },
+    {
+      "name": "terms_of_use",
+      "value": "Terms of Use"
+    },
+    {
+      "name": "welcome_title",
+      "value": "Welcome to Paseo"
+    },
+    {
+      "name": "welcome_intro",
+      "value": "Paseo connects this device to the coding agents running on your own computer. It needs the Paseo program installed there; it has no account and provides no AI service of its own."
+    },
+    {
+      "name": "welcome_data",
+      "value": "Pairing details stay on this device. Voice input uses the microphone and sends the sound only to the computers you pair. Alerts use a push token and arrive through Huawei's push service. Paseo asks for notifications when it opens and for the microphone when you first use it; you can refuse both."
+    },
+    {
+      "name": "welcome_read",
+      "value": "Please read the "
+    },
+    {
+      "name": "welcome_and",
+      "value": " and the "
+    },
+    {
+      "name": "welcome_end",
+      "value": ". Agree to start using Paseo."
+    },
+    {
+      "name": "revoke_action",
+      "value": "Withdraw consent"
+    },
+    {
+      "name": "revoke_title",
+      "value": "Withdraw consent?"
+    },
+    {
+      "name": "revoke_message",
+      "value": "Paseo closes and asks again the next time you open it. To delete the data on this device, uninstall the app or clear its data in system settings."
+    },
+    {
+      "name": "revoke_confirm",
+      "value": "Withdraw"
     }
   ]
 }

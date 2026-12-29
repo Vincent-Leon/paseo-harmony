@@ -15,6 +15,70 @@
     {
       "name": "microphone_reason",
       "value": "在你开始语音输入或语音模式时使用。"
+    },
+    {
+      "name": "back",
+      "value": "返回"
+    },
+    {
+      "name": "cancel",
+      "value": "取消"
+    },
+    {
+      "name": "agree",
+      "value": "同意并继续"
+    },
+    {
+      "name": "disagree",
+      "value": "不同意并退出"
+    },
+    {
+      "name": "privacy_policy",
+      "value": "《隐私政策》"
+    },
+    {
+      "name": "terms_of_use",
+      "value": "《用户协议》"
+    },
+    {
+      "name": "welcome_title",
+      "value": "欢迎使用 Paseo"
+    },
+    {
+      "name": "welcome_intro",
+      "value": "Paseo 用来连接你自己电脑上运行的编程智能体，需要先在电脑上安装 Paseo 程序。本应用没有账号体系，自身不提供人工智能服务。"
+    },
+    {
+      "name": "welcome_data",
+      "value": "配对信息只保存在本机。语音输入会用到麦克风，录音只发给你配对的电脑。通知会用到推送标识，由华为推送服务送达。通知权限在进入应用后询问，麦克风权限在首次使用时询问，都可以拒绝。"
+    },
+    {
+      "name": "welcome_read",
+      "value": "请阅读"
+    },
+    {
+      "name": "welcome_and",
+      "value": "和"
+    },
+    {
+      "name": "welcome_end",
+      "value": "，同意后即可开始使用。"
+    },
+    {
+      "name": "revoke_action",
+      "value": "撤回同意"
+    },
+    {
+      "name": "revoke_title",
+      "value": "撤回同意？"
+    },
+    {
+      "name": "revoke_message",
+      "value": "应用会退出，下次打开时会重新征求你的同意。如需删除本机数据，请卸载应用，或在系统设置中清除应用数据。"
+    },
+    {
+      "name": "revoke_confirm",
+      "value": "撤回"
     }
   ]
 }

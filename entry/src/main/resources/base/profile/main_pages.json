@@ -1,5 +1,7 @@
 {
   "src": [
-    "pages/Shell"
+    "pages/Shell",
+    "pages/Welcome",
+    "pages/Legal"
   ]
 }

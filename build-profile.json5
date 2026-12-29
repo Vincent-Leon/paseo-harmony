@@ -12,6 +12,19 @@
             "useNormalizedOHMUrl": true
           }
         }
+      },
+      {
+        "name": "store",
+        "targetSdkVersion": "6.1.0(23)",
+        "compatibleSdkVersion": "6.1.0(23)",
+        "runtimeOS": "HarmonyOS",
+        "buildOption": {
+          "strictMode": {
+            "caseSensitiveCheck": true,
+            "useNormalizedOHMUrl": true
+          }
+        },
+        "vendor": "北京智型科技有限公司"
       }
     ],
     "buildModeSet": [
@@ -32,6 +45,12 @@
           "name": "default",
           "applyToProducts": [
             "default"
+          ]
+        },
+        {
+          "name": "store",
+          "applyToProducts": [
+            "store"
           ]
         }
       ]

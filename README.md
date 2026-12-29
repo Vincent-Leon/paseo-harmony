@@ -19,7 +19,7 @@ supplies over a bridge:
 | Links | Opened in the system browser |
 | Theme | Status bar and window colours follow the app's theme |
 | Rotation | A folded phone stays in portrait, unfolded it rotates; Settings > General turns it off |
-| Updates | The web app updates from signed bundles in the Paseo fork's releases; only shell changes need a new HAP |
+| Updates | Direct build: the web app updates from signed bundles in the Paseo fork's releases. Store build: with the app, through AppGallery |
 
 [docs/web-shell.md](docs/web-shell.md) records why the shell is built the way it is: the origin it
 serves from, how the web app updates, how background alerts reach the shade, the bridge protocol,
@@ -33,8 +33,9 @@ entry/src/main/ets/
   pages/Shell.ets                the web view and its callbacks
   shell/
     WebBundle.ets                serves the web bundle under http://localhost:6767
-    BundleStore.ets              the built-in and downloaded bundles, and which one is served
-    BundleUpdater.ets            fetches, verifies and installs bundles from the fork's releases
+    BundleSource.ets             the bundle built into the HAP
+    WebUpdates.ets               which bundle is served; each product brings its own
+    Consent.ets, Legal.ets       the store build's consent, and the legal documents
     Bridge.ets                   window.paseoHarmony and the message protocol
     ShellHost.ets                request handlers, lifecycle, back, network, system bars
     FoldRotation.ets             portrait while a foldable phone is folded
@@ -43,7 +44,10 @@ entry/src/main/ets/
     WebDownloads.ets             downloads and the save dialog
     PushKit.ets                  the Push Kit token
   core/                          the M0 native relay client: NaCl in ArkTS and the transport
+entry/src/direct/ets/flavor/            the direct build: downloads and verifies web bundles
+entry/src/store/ets/flavor/             the store build: the built-in bundle only
 entry/src/main/resources/rawfile/web/   the built-in web bundle (generated, not committed)
+entry/src/main/resources/rawfile/legal/ the privacy policy, the terms and the licences
 ```
 
 The page side lives in the Paseo app as `src/harmony/` and the `*.harmony.ts` modules beside the
@@ -59,6 +63,7 @@ installed globally.
 ohpm install && (cd entry && ohpm install)   # once
 scripts/sync-web.sh /path/to/paseo           # build the web app into rawfile/web
 scripts/build.sh                             # debug HAP
+scripts/build-store.sh                       # the .app for AppGallery
 scripts/install.sh                           # signed HAP onto the connected device
 scripts/test.sh                              # hypium suite on device (unlock the screen first)
 scripts/pair-device.sh                       # hand the local daemon's pairing link to the app

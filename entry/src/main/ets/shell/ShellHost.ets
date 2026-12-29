@@ -16,9 +16,10 @@ import { connection } from '@kit.NetworkKit';
 import { notificationManager } from '@kit.NotificationKit';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import BuildProfile from 'BuildProfile';
+import { ASKS_CONSENT, createWebUpdates, DISTRIBUTION } from 'entry/ets/flavor/Flavor';
 import { BridgeProxy, HostBridge, SHELL_API } from './Bridge';
-import { BUILTIN_BUNDLE_ID, BundleSource, BundleStore, RawfileSource } from './BundleStore';
-import { BundleUpdater, RELEASES, UpdateStatus } from './BundleUpdater';
+import { BUILTIN_BUNDLE_ID, BundleSource, RawfileSource } from './BundleSource';
+import { Consent } from './Consent';
 import { hapticTick, openExternal, scanQrCode, writeClipboard } from './DeviceServices';
 import { FoldRotation, RotationStatus } from './FoldRotation';
 import {
@@ -31,8 +32,10 @@ import {
   PresentInput,
   requestNotifications,
 } from './Notifications';
+import { isLegalDocument, LEGAL_PAGE, LegalDocument, LegalPageParams } from './Legal';
 import { fetchPushToken } from './PushKit';
 import { APP_ENTRY_URL, WebBundle } from './WebBundle';
+import { UpdateStatus, WebUpdates } from './WebUpdates';
 
 const DOMAIN: number = 0x0001;
 const TAG: string = 'PaseoShell';
@@ -84,6 +87,10 @@ class BundleCheckResult {
   constructor(result: string) {
     this.result = result;
   }
+}
+
+interface LegalInput {
+  document?: string;
 }
 
 interface RotationInput {
@@ -166,6 +173,7 @@ class HostInfo {
   shellVersion: string = BuildProfile.VERSION_NAME;
   shellVersionCode: number = BuildProfile.VERSION_CODE;
   debug: boolean = BuildProfile.DEBUG;
+  distribution: string = DISTRIBUTION;
   deviceType: string = deviceInfo.deviceType;
   osFullName: string = deviceInfo.osFullName;
   apiVersion: number = deviceInfo.sdkApiVersion;
@@ -226,9 +234,9 @@ export class ShellHost {
   readonly bridge: HostBridge = new HostBridge();
   readonly proxy: BridgeProxy;
   readonly bundle: WebBundle;
-  private readonly store: BundleStore;
+  readonly consent: Consent;
   private readonly builtIn: BundleSource;
-  private readonly updater: BundleUpdater;
+  private readonly updates: WebUpdates;
   private readonly rotation: FoldRotation;
   private context: common.UIAbilityContext;
   private mainWindow: window.Window | null = null;
@@ -264,11 +272,11 @@ export class ShellHost {
   private constructor(context: common.UIAbilityContext) {
     this.context = context;
     this.proxy = new BridgeProxy(this.bridge);
-    this.store = new BundleStore(context);
+    this.consent = new Consent(context, ASKS_CONSENT);
     this.builtIn = new RawfileSource(context);
-    const serving: BundleSource = this.store.choose(this.builtIn);
+    this.updates = createWebUpdates(context, this.builtIn);
+    const serving: BundleSource = this.updates.serving;
     this.bundle = new WebBundle(serving);
-    this.updater = new BundleUpdater(context, this.store, serving, this.builtIn);
     this.bridge.onReady((): void => {
       this.pageBooted();
     });
@@ -276,7 +284,6 @@ export class ShellHost {
     this.rotation = new FoldRotation(context);
     this.bridge.setInfoProvider((): Object => this.hostInfo());
     this.registerHandlers();
-    this.watchNetwork();
   }
 
   attachWindow(mainWindow: window.Window): void {
@@ -287,6 +294,9 @@ export class ShellHost {
   attachController(controller: webview.WebviewController): void {
     this.controller = controller;
     this.bridge.attach(controller);
+    if (this.netConnection === null) {
+      this.watchNetwork();
+    }
   }
 
   getContext(): common.UIAbilityContext {
@@ -381,12 +391,24 @@ export class ShellHost {
     this.setSystemBars(dark, dark ? DARK_BACKGROUND : LIGHT_BACKGROUND);
   }
 
+  /** Shows the privacy policy, the terms or the licences over whatever page is in front. */
+  openLegal(document: LegalDocument): void {
+    const mainWindow: window.Window | null = this.mainWindow;
+    if (mainWindow === null) {
+      return;
+    }
+    mainWindow.getUIContext().getRouter().pushUrl({ url: LEGAL_PAGE, params: new LegalPageParams(document) })
+      .catch((error: BusinessError): void => {
+        hilog.warn(DOMAIN, TAG, 'legal page failed to open (code %{public}d)', error.code);
+      });
+  }
+
   private hostInfo(): HostInfo {
     return new HostInfo(this.bundle.current().id, this.bundle.readStamp(), this.foreground, notificationsEnabled());
   }
 
   private diagnostics(): Diagnostics {
-    return new Diagnostics(this.hostInfo(), this.updater.status(), this.rotation.status(), this.lastForegroundAt,
+    return new Diagnostics(this.hostInfo(), this.updates.status(), this.rotation.status(), this.lastForegroundAt,
       this.lastBackgroundAt, this.renderRestarts, this.networkAvailable);
   }
 
@@ -420,6 +442,14 @@ export class ShellHost {
         throw new Error('links.open needs a url');
       }
       await openExternal(this.context, input.url);
+      return null;
+    });
+    bridge.handle('legal.open', async (payload: Object | undefined): Promise<Object | null> => {
+      const input: LegalInput = (payload ?? new Object()) as LegalInput;
+      if (!isLegalDocument(input.document)) {
+        throw new Error('legal.open needs a document');
+      }
+      this.openLegal(input.document as LegalDocument);
       return null;
     });
     bridge.handle('scan.qr', async (): Promise<Object | null> => {
@@ -462,7 +492,7 @@ export class ShellHost {
       // Debug builds only: check for a bundle now, optionally from another releases URL.
       bridge.handle('bundle.check', async (payload: Object | undefined): Promise<Object | null> => {
         const input: BundleCheckInput = (payload ?? new Object()) as BundleCheckInput;
-        return new BundleCheckResult(await this.updater.checkNow(input.releases ?? RELEASES));
+        return new BundleCheckResult(await this.updates.checkNow(input.releases));
       });
     }
     bridge.handle('app.background', async (): Promise<Object | null> => {
@@ -542,7 +572,7 @@ export class ShellHost {
   private bootFailed(): void {
     const failed: BundleSource = this.bundle.current();
     hilog.error(DOMAIN, TAG, 'web bundle %{public}s never became ready; serving the built-in one', failed.id);
-    this.store.markBad(failed.id);
+    this.updates.markBad(failed.id);
     this.bundle.switchTo(this.builtIn);
     try {
       this.controller?.loadUrl(APP_ENTRY_URL);
@@ -565,7 +595,7 @@ export class ShellHost {
     this.updateTimer = setTimeout((): void => {
       this.updateTimer = -1;
       if (this.foreground) {
-        this.updater.maybeCheck();
+        this.updates.maybeCheck();
       }
     }, UPDATE_CHECK_DELAY_MS);
   }

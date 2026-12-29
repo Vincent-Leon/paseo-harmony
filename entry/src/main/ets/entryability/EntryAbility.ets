@@ -30,7 +30,7 @@ export default class EntryAbility extends UIAbility {
       hilog.error(DOMAIN, TAG, 'main window unavailable');
     }
     host.applySystemColorMode(isDark(this.context.config.colorMode));
-    windowStage.loadContent('pages/Shell', (err) => {
+    windowStage.loadContent(host.consent.isNeeded() ? 'pages/Welcome' : 'pages/Shell', (err) => {
       if (err.code) {
         hilog.error(DOMAIN, TAG, 'loadContent failed: %{public}s', JSON.stringify(err));
       }

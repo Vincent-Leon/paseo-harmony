@@ -1,6 +1,6 @@
 /*
- * Serves the Paseo web build under a fixed origin, from rawfile/web or from a bundle the shell
- * downloaded (BundleStore).
+ * Serves the Paseo web build under a fixed origin, from rawfile/web or from a bundle the direct
+ * build downloaded (src/direct).
  *
  * The origin is http://localhost:6767 on purpose, and it must never change:
  *
@@ -24,7 +24,7 @@
 
 import { util } from '@kit.ArkTS';
 import { hilog } from '@kit.PerformanceAnalysisKit';
-import { BundleSource } from './BundleStore';
+import { BundleSource } from './BundleSource';
 
 const DOMAIN: number = 0x0001;
 const TAG: string = 'PaseoBundle';

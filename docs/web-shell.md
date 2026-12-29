@@ -26,15 +26,31 @@ Unknown paths without a file extension get `index.html`, so a reload on a deep r
 single-page app. Every response says `Cache-Control: no-cache`: the bundle changes with every HAP
 and every download, and a cached `index.html` naming another build's chunks loads a blank page.
 
+## Two products
+
+`default` is installed by hand and `store` goes to AppGallery. They share a bundle name, so a device
+holds one of them, and going from one to the other loses the pairings: the signatures differ, which
+forces an uninstall. AppGallery's review guide is what sets them apart:
+
+- **No code from elsewhere (3.13).** The store build has no updater in it at all: each product
+  compiles its own `flavor/Flavor.ets`, and `scripts/build-store.sh` fails if the updater turns up in
+  the package. The page reads `distribution` from `hostInfo()` and, on `store`, never fetches the
+  client code of plugins and hides their settings.
+- **Consent first (7.5).** `pages/Welcome` comes before the web app, so nothing connects, asks for a
+  permission or fetches a push token until the policy is accepted. Raise `LEGAL_VERSION` when a
+  change to the documents needs accepting again.
+- **The version is the Paseo release's.** `versionCode` is 1, the minor in three digits, the
+  patch in two, and one digit for shell-only rebuilds: 0.22.4 is 1022040.
+
 ## Web app updates
 
-Only a change to the shell needs a new HAP. The web app updates from the Paseo fork's latest
+This is the direct build. Only a change to the shell needs a new HAP. The web app updates from the Paseo fork's latest
 release, which carries `harmony-web.zip`, the manifest `harmony-web.json` naming the zip's size and
 SHA-256, and `harmony-web.json.sig`. The shell checks 15 seconds after it comes to the front, at
 most every six hours, and 30 minutes after a check that failed.
 
 - **A signature decides what runs.** The manifest counts only if it verifies against the Ed25519
-  key pinned in `BundleUpdater.ets`, and the zip only if it matches the manifest. GitHub and the
+  key pinned in `BundleUpdater.ets` (`src/direct`), and the zip only if it matches the manifest. GitHub and the
   network are not trusted, so a mirror would be as safe as the release. The private key and its
   rotation are in the fork's `.fork/README.md`.
 - **The newest compatible bundle by build time is served**, the built-in one included, so a HAP
@@ -142,7 +158,7 @@ yet, for the same tap reaching it before the screen that routes it has mounted.
 | --- | --- |
 | `notifications.request` `.status` `.present` `.dismiss` `.dismissAll` | `lifecycle` |
 | `push.token` `scan.qr` `links.open` `clipboard.write` `haptics.tick` | `back`, answered with `back.result` |
-| `systemBars.set` `screen.keepOn` `rotation.status` `rotation.set` `app.background` | `notification.open` `link.open` |
+| `systemBars.set` `screen.keepOn` `rotation.status` `rotation.set` `app.background` `legal.open` | `notification.open` `link.open` |
 | `diagnostics` `log` `bundle.check` (debug builds) | `network` |
 
 Notification taps reach the page as the `paseo:web-notification-click` event a browser

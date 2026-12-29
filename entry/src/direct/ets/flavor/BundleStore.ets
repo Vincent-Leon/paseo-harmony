@@ -1,6 +1,6 @@
 /*
- * The web bundles the shell can serve: the one built into the HAP (rawfile/web) and the ones it
- * downloaded and verified (filesDir/web-bundles). BundleUpdater is what puts one there.
+ * The web bundles the direct build downloaded and verified (filesDir/web-bundles). BundleUpdater is
+ * what puts one there. The store build has none of this; see src/store.
  *
  *   web-bundles/<id>/       an extracted bundle, the same files as rawfile/web
  *   web-bundles/<id>.json   its verified manifest, written last; a directory without one is an
@@ -16,15 +16,12 @@ import { util } from '@kit.ArkTS';
 import { fileIo as fs } from '@kit.CoreFileKit';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import { zlib } from '@kit.BasicServicesKit';
-import { SHELL_API } from './Bridge';
+import { SHELL_API } from 'entry/ets/shell/Bridge';
+import { BUILTIN_BUNDLE_ID, BundleSource, decodeText, toArrayBuffer } from 'entry/ets/shell/BundleSource';
 
 const DOMAIN: number = 0x0001;
 const TAG: string = 'PaseoBundle';
 
-export const BUILTIN_BUNDLE_ID: string = 'builtin';
-
-const RAWFILE_ROOT: string = 'web';
-const STAMP_PATH: string = 'paseo-bundle.json';
 const INDEX_PATH: string = 'index.html';
 const READ_CHUNK_BYTES: number = 4 * 1024 * 1024;
 
@@ -45,10 +42,6 @@ export interface BundleManifest {
   zip?: ManifestZip;
 }
 
-interface BundleStamp {
-  builtAt?: string;
-}
-
 interface BadList {
   ids?: string[];
 }
@@ -59,13 +52,6 @@ class BadListFile implements BadList {
   constructor(ids: string[]) {
     this.ids = ids;
   }
-}
-
-export interface BundleSource {
-  readonly id: string;
-  /** ISO time the bundle was built; ISO strings in UTC order the same way as the times. */
-  readonly builtAt: string;
-  read(path: string): ArrayBuffer | null;
 }
 
 export class InstalledBundle {
@@ -82,28 +68,8 @@ export class InstalledBundle {
   }
 }
 
-function toArrayBuffer(bytes: Uint8Array): ArrayBuffer {
-  return bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer;
-}
-
-function decodeText(bytes: ArrayBuffer): string {
-  return util.TextDecoder.create('utf-8').decodeToString(new Uint8Array(bytes));
-}
-
 function encodeText(text: string): ArrayBuffer {
   return toArrayBuffer(new util.TextEncoder().encodeInto(text));
-}
-
-function stampBuiltAt(stamp: ArrayBuffer | null): string {
-  if (stamp === null) {
-    return '';
-  }
-  try {
-    const parsed: BundleStamp = JSON.parse(decodeText(stamp)) as BundleStamp;
-    return typeof parsed.builtAt === 'string' ? parsed.builtAt : '';
-  } catch (error) {
-    return '';
-  }
 }
 
 /** A file read whole; fs.readSync may return less than asked for, so it reads in chunks. */
@@ -166,25 +132,6 @@ export function bundleIdFor(manifest: BundleManifest): string {
   const time: string = (manifest.builtAt ?? '').replace(/[^0-9T]/g, '').substring(0, 15);
   const revision: string = (manifest.revision ?? '').replace(/[^A-Za-z0-9]/g, '').substring(0, 16);
   return `${time}-${revision}`;
-}
-
-export class RawfileSource implements BundleSource {
-  readonly id: string = BUILTIN_BUNDLE_ID;
-  readonly builtAt: string;
-  private readonly context: common.Context;
-
-  constructor(context: common.Context) {
-    this.context = context;
-    this.builtAt = stampBuiltAt(this.read(STAMP_PATH));
-  }
-
-  read(path: string): ArrayBuffer | null {
-    try {
-      return toArrayBuffer(this.context.resourceManager.getRawFileContentSync(`${RAWFILE_ROOT}/${path}`));
-    } catch (error) {
-      return null;
-    }
-  }
 }
 
 export class DirectorySource implements BundleSource {
